@@ -7,6 +7,7 @@ import io.github.colorosanims.engine.AnimEngine;
 import io.github.colorosanims.hooks.AppLaunchHook;
 import io.github.colorosanims.hooks.ContentAnimHook;
 import io.github.colorosanims.hooks.IconClickHook;
+import io.github.colorosanims.hooks.QuickSwitchHook;
 import io.github.colorosanims.hooks.RectFSpringAnimHook;
 import io.github.libxposed.api.XposedModule;
 
@@ -43,6 +44,11 @@ public final class ModuleMain extends XposedModule {
             new AppLaunchHook(this, cl).install();
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "App launch hook failed", t);
+        }
+        try {
+            new QuickSwitchHook(this, cl).install();
+        } catch (Throwable t) {
+            log(Log.ERROR, TAG, "Quick switch hook failed", t);
         }
         try {
             new ContentAnimHook(this, cl).install();

@@ -591,3 +591,11 @@ are muted now.
    Still TODO: seed the new gesture with the in-flight window (finger-driven spring like ColorOS).
 2. Neighbour task visible during a reverse: `GestureEndTarget.LAST_TASK.recentsAttachedToAppWindow = true` (HOME false),
    so `maybeUpdateRecentsAttachedState` slid the recents strip next to the reversing window. Skipped while reversing.
+
+## v0.6.4 — quick switch disabled (user request)
+
+0.6.3 log: reverse start rects drifted right past the screen edge (`[1130,352][2052,2404]` on a 1344-wide screen):
+Pixel's quick switch scrolls the whole recents strip with the window during any gesture, showing the neighbour app.
+User doesn't use quick switch → disabled: `AbsSwipeUpHandler.getRecentsViewDispatcher` → no-op consumer (no strip scroll
+from horizontal motion), `linkRecentsViewScroll` skipped (window not tied to strip scroll), `calculateEndTarget*`
+NEW_TASK → LAST_TASK. Gesture-bar swipe catching a flying window (ColorOS finger-driven spring) still TODO.
