@@ -3,6 +3,7 @@ package io.github.colorosanims;
 import android.util.Log;
 
 
+import io.github.colorosanims.hooks.AppLaunchHook;
 import io.github.colorosanims.hooks.RectFSpringAnimHook;
 import io.github.libxposed.api.XposedModule;
 
@@ -27,6 +28,11 @@ public final class ModuleMain extends XposedModule {
             new RectFSpringAnimHook(this, cl).install();
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "RectFSpringAnim hook failed", t);
+        }
+        try {
+            new AppLaunchHook(this, cl).install();
+        } catch (Throwable t) {
+            log(Log.ERROR, TAG, "App launch hook failed", t);
         }
     }
 }

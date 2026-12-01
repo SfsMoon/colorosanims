@@ -1,7 +1,6 @@
 package io.github.colorosanims.hooks;
 
 import android.animation.Animator;
-import android.content.res.Resources;
 import android.graphics.PointF;
 import android.graphics.RectF;
 import android.util.Log;
@@ -122,24 +121,10 @@ public final class RectFSpringAnimHook {
 
         final PointF v = velocityPxPerMs == null ? new PointF()
                 : new PointF(velocityPxPerMs.x * 1000f, velocityPxPerMs.y * 1000f);
-        d.animator.setTrackRatio(trackRatioFor(target));
+        d.animator.setTrackRatio(Tracking.ratioFor(target));
         xp.log(Log.DEBUG, TAG, "start " + preset + " " + start.toShortString() + " -> "
                 + target.toShortString() + " v=" + v);
         d.animator.start(start, target, v, preset);
-    }
-
-    /**
-     * ColorOS tracks the window at a point between its top (icon high on the screen) and its center
-     * (icon at the hotseat): {@code nf8.getTrackingTopRatio}. Workspace bounds are approximated from
-     * the display height.
-     */
-    private static float trackRatioFor(RectF iconRect) {
-        final int h = Resources.getSystem().getDisplayMetrics().heightPixels;
-        final float top = h * 0.10f;
-        final float bottom = h * 0.92f;
-        if (bottom <= top) return 0.5f;
-        final float f = (iconRect.top - top) / (bottom - top) * 0.5f;
-        return Math.max(0f, Math.min(0.5f, f));
     }
 
     private static SpringPreset presetForCaller() {

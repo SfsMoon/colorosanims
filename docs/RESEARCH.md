@@ -286,3 +286,21 @@ Y tracking pivot (`nf8.getTrackingTopRatio`): icon top mapped from workspace top
   Google springs are never created. Preset by caller: `QuickstepTransitionManager` → `n7a`, swipe handler → `ym9`.
 
 Build: `cd module && ./gradlew assembleRelease` (needs Android SDK platform 36).
+
+## Pixel app launch (target) and module v0.2.0 (stage 2: open)
+
+Pixel icon launch: `QuickstepTransitionManager$AppLaunchAnimationRunner.onAnimationStart` → one
+`ValueAnimator(0..1)`, **500 ms LINEAR**, listener `QuickstepTransitionManager$7`
+(`MultiValueUpdateListener`) with `FloatProp`s `mDx, mDy, mIconScaleToFitScreen, mCropRect{CenterX,CenterY,Width,Height},
+mWindowRadius, mIconAlpha, …`, each mapped through its own interpolator (`AnimOpenProperties`).
+Widget launch = `$9`, fallback close = `$13`. `AnimationResult.setAnimation` only accepts an `AnimatorSet`.
+
+v0.2.0 `AppLaunchHook`:
+- `ValueAnimator.addUpdateListener` with a `$7` → build `RectSpringModel` (`o7a`, icon → window,
+  window alpha 0→1 with 20 ms delay), set animator duration = spring settle time (~536 ms on husky).
+- `$7.onUpdate` (before Pixel's body) → evaluate springs at `fraction × T` (closed form) and overwrite the
+  geometry props so the window/floating icon rect equals the spring rect: `iconScale = min(w,h)/iconSide`,
+  crop = window cropped to the rect's aspect around the window center, `d = rectCenter − iconCenter`,
+  radius interpolated in screen space then divided by window scale, icon alpha = start × (1 − windowAlpha).
+- `AppLaunchAnimationRunner.onAnimationStart` deoptimized so direct calls hit the hooks.
+- Rotation launches, widgets and recents launches keep Pixel motion for now.
