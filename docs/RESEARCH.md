@@ -554,3 +554,20 @@ normalised motion is a fixed curve → sampled once into an Interpolator, durati
 Pixel's own animators are re-targeted in place (values / duration / interpolator); open additionally fades Workspace + Hotseat
 to 0 and restores alpha in Pixel's reset runnable. DragLayer is not scaled (Pixel's floating icon lives in it; ColorOS draws
 its icon on a separate surface), so pivots stay per view (hotseat scales around its own center — differs slightly from ColorOS).
+
+## v0.6.1 — launcher content: own engine instead of re-targeting Pixel's animators
+
+0.6.0 (re-targeting Pixel's `getLauncherContentAnimator` / `ScalingWorkspaceRevealAnim` animators) had no visible
+effect on device: Workspace/Hotseat scale & alpha have several Pixel writers (state machine applies, `mHomeAnim`
+state animation, reveal anim, content animator). Same lesson as the window: own the motion.
+
+`engine/ContentEngine` = port of ColorOS `AnimationImpl` springs driven by `startLauncherContentAnim`:
+- two retargetable springs (scale, alpha), Choreographer-driven, value + velocity kept on retarget;
+- open/reverse → scale 0.9, alpha 0 (420/1.0); close → scale 1, alpha 1 (300/1.0); close starts from 0.9/0 when idle;
+- writes: Workspace + Hotseat `setScaleX/Y` with pivot at the screen center, alpha via `View.setTransitionAlpha`
+  (separate channel, multiplied with Pixel's alpha → no fight);
+- after a launch / reverse lands the content is silently reset behind the app (never left hidden).
+Pixel writers muted: content animator set replaced by an empty one (its reset runnable kept); reveal anim's
+Workspace/Hotseat scale/alpha ObjectAnimators retargeted to a detached dummy view. Launcher captured in `Launcher.onCreate`.
+Triggers: launch start → open; close start → close; reverse start → open; launch done / reverse landed → settle.
+Logs: `CONTENT …`.

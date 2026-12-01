@@ -516,6 +516,8 @@ public final class RectFSpringAnimHook {
             d.animator.setTrackRatio(Tracking.ratioFor(target));
             d.animator.start(start, target, v, preset);
         }
+        final io.github.colorosanims.engine.ContentEngine content = io.github.colorosanims.engine.ContentEngine.get();
+        if (content != null) content.close("close " + preset + " " + pkg);
         if (engine != null) {
             if (inherited == null) engine.interruptAll(pkg, d);
             engine.register(d);
@@ -640,6 +642,8 @@ public final class RectFSpringAnimHook {
                 xp.log(Log.INFO, TAG, "ENGINE REVERSE-TO-OPEN " + pkg + " shift=" + releaseShift + " from "
                         + animator.getCurrentRect().toShortString() + " -> " + full.toShortString());
                 animator.reverse(full, SpringPreset.OPEN);
+                final io.github.colorosanims.engine.ContentEngine content = io.github.colorosanims.engine.ContentEngine.get();
+                if (content != null) content.open("reverse " + pkg);
                 return true;
             } catch (Throwable t) {
                 xp.log(Log.ERROR, TAG, "reverse failed", t);
@@ -747,6 +751,8 @@ public final class RectFSpringAnimHook {
             final AnimEngine engine = AnimEngine.get();
             if (engine != null && !takenOver) engine.unregister(this, last, interruptedExternally);
             if (reversing && !takenOver) {
+                final io.github.colorosanims.engine.ContentEngine content = io.github.colorosanims.engine.ContentEngine.get();
+                if (content != null) content.settleBehindApp("reverse landed " + pkg);
                 setShift(0f);
                 // ColorOS fi7: GestureState.setEndTarget(LAST_TASK, false). Done on landing (not at reverse
                 // start) so Pixel's launcher-state guard never sees LAST_TASK while the workspace is still

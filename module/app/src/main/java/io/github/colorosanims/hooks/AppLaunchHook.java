@@ -175,6 +175,8 @@ public final class AppLaunchHook {
             s.radiusStartScreen = iconRadius;
         }
         if (engine != null) engine.register(s);
+        final io.github.colorosanims.engine.ContentEngine content = io.github.colorosanims.engine.ContentEngine.get();
+        if (content != null) content.open("launch " + s.pkg);
         xp.log(Log.DEBUG, TAG, "open " + s.pkg + " T=" + s.model.settleTimeMs() + "ms"
                 + (inherited != null ? " (inherited)" : " from icon " + s.iconScreen.toShortString()));
         return s;
@@ -312,6 +314,8 @@ public final class AppLaunchHook {
                 snapshot(last);
             }
             engine.unregister(this, last, interrupted);
+            final io.github.colorosanims.engine.ContentEngine content = io.github.colorosanims.engine.ContentEngine.get();
+            if (content != null && !interrupted) content.settleBehindApp("launch done " + pkg);
         }
     }
 }
