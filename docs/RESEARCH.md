@@ -633,3 +633,14 @@ RecentsView frame) — skipping it dropped that sync. Quick switch stays off thr
 Not a break (checked): a swipe while a window flies **home** — `onConsumerAboutToBeSwitched` has
 `maybeContinueAnim = … && !endTarget.isLauncher`, and `OplusResetGestureInputConsumer` (`gq7`) finishes the previous
 recents animation to home on DOWN when its end target is HOME. Same as Pixel's reset → finish-to-home, kept.
+
+## v0.7.1 — break target relative to the caught window
+
+0.7.0 log (tap-icon / swipe / tap / swipe loop on the dialer): every break lasted ~120 ms and released to home from
+an almost full-screen rect (`[33,103][1294,2884]`) while Pixel's own finger rect was `[180,308][1162,2494]`. The
+close then had ~100 ms before the next icon tap reversed it — the user saw only the open spring going back and forth.
+Cause: Pixel's TaskViewSimulator rect at shift 0 is the full window, so the break spring first chased full screen
+(plus the open's outward velocity). ColorOS uses the raw TVS rect (`gza.b()` = `r` mapped by `x`, no offset). Here,
+while the finger is down (`GestureState.getEndTarget() == null`), the TVS rect is mapped by gesture-start-rect →
+caught-rect, so the window shrinks with the finger from where it was caught; once an end target is chosen the raw rect
+is the target again (back to app → full window, overview → card).

@@ -547,6 +547,15 @@ public final class RectFSpringAnimHook {
         breakHook = b;
     }
 
+    /** The gesture's end target, or {@code null} while the finger is still down. */
+    Object endTargetOf(Object handler) {
+        try {
+            return mGetEndTarget == null ? null : mGetEndTarget.invoke(fGestureState.get(handler));
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
     /** The gesture of {@code handler} ends (or is set to end) back in its app. */
     boolean isLastTask(Object handler) {
         try {
