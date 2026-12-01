@@ -10,6 +10,7 @@ import android.view.View;
 
 import java.lang.reflect.Method;
 
+import io.github.colorosanims.engine.AnimEngine;
 import io.github.colorosanims.engine.ContentEngine;
 import io.github.colorosanims.engine.MotionState;
 import io.github.colorosanims.physics.RectSpringAnimator;
@@ -150,8 +151,13 @@ public final class ParallelOpenHook {
         }
     }
 
-    /** B's window opening from its icon inside A's recents transition. */
-    private final class Parallel implements RectSpringAnimator.Listener {
+    /**
+     * B's window opening from its icon inside A's recents transition. For ColorOS it is a launch animation like any
+     * other, so it is registered in the engine: a new swipe takes it over (SWIPE_BREAK_LAUNCH) instead of the gesture
+     * redrawing B from scratch. It keeps drawing B even if the recents animation ends under it (a new swipe makes
+     * Pixel finish it) until the next gesture takes it over or it lands.
+     */
+    private final class Parallel implements RectSpringAnimator.Listener, AnimEngine.Handle {
         final Object handler;
         final Method appeared;
         final Object[] args;
@@ -163,6 +169,8 @@ public final class ParallelOpenHook {
         final RectSpringAnimator animator = new RectSpringAnimator(this);
         private Method mCornerRadius;
         private boolean done;
+        private boolean takenOver;
+        private final MotionState last = new MotionState();
 
         Parallel(Object handler, Method appeared, Object[] args, Object target, String pkg, RectF icon) {
             this.handler = handler;
@@ -191,6 +199,8 @@ public final class ParallelOpenHook {
             animator.startFollow(s, window, SpringPreset.OPEN);
             final ContentEngine content = ContentEngine.get();
             if (content != null) content.open("parallel launch " + pkg);
+            final AnimEngine engine = AnimEngine.get();
+            if (engine != null) engine.register(this);
             xp.log(Log.INFO, TAG, "ENGINE PARALLEL-OPEN " + pkg + " from " + icon.toShortString() + " while "
                     + springs.flyingHomePackage(handler) + " flies home");
         }
@@ -238,15 +248,57 @@ public final class ParallelOpenHook {
             if (done) return;
             done = true;
             springs.setParallelOpen(handler, false);
-            xp.log(Log.INFO, TAG, "ENGINE PARALLEL-OPEN " + pkg + " landed, recents animation finishes to it");
+            final AnimEngine engine = AnimEngine.get();
+            if (takenOver) {
+                // A new gesture caught B (SWIPE_BREAK): it draws the window from now on. Only give the alpha back —
+                // the gesture's TaskViewSimulator sets geometry, not alpha.
+                if (leash.isValid()) new SurfaceControl.Transaction().setAlpha(leash, 1f).apply();
+                xp.log(Log.INFO, TAG, "ENGINE PARALLEL-OPEN " + pkg + " taken over by a new gesture");
+                return;
+            }
+            if (engine != null) engine.unregister(this, null, false);
             final ContentEngine content = ContentEngine.get();
             if (content != null) content.settleBehindApp("parallel launch done " + pkg);
+            if (!recentsAlive()) {
+                xp.log(Log.INFO, TAG, "ENGINE PARALLEL-OPEN " + pkg + " landed (recents animation already finished)");
+                return;
+            }
+            xp.log(Log.INFO, TAG, "ENGINE PARALLEL-OPEN " + pkg + " landed, recents animation finishes to it");
             try {
                 // Pixel's own handling: finish the recents animation to the appeared task.
                 xp.getInvoker(appeared).setType(XposedInterface.Invoker.Type.ORIGIN).invoke(handler, args);
             } catch (Throwable t) {
                 xp.log(Log.ERROR, TAG, "parallel open: finishing recents to " + pkg + " failed", t);
             }
+        }
+
+        private boolean recentsAlive() {
+            try {
+                return Reflect.field(handler.getClass(), "mRecentsAnimationController").get(handler) != null;
+            } catch (Throwable t) {
+                return false;
+            }
+        }
+
+        // ---- AnimEngine.Handle
+
+        @Override public String pkg() { return pkg; }
+
+        @Override public AnimEngine.Kind kind() { return AnimEngine.Kind.OPEN; }
+
+        @Override public boolean isActive() { return !done && animator.isRunning(); }
+
+        @Override public void snapshot(MotionState out) { animator.snapshot(out); }
+
+        @Override
+        public void interrupt() {
+            takenOver = true;
+            animator.stop();
+        }
+
+        @Override
+        public String describe() {
+            return "parallel " + animator.getPreset() + " " + animator.getCurrentRect().toShortString();
         }
     }
 }

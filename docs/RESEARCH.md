@@ -709,3 +709,14 @@ home and the appeared package matches a fresh icon click → B's leash is driven
 clicked icon (crop to the rect's aspect + scale/position + corner radius + alpha, public SurfaceControl API); A's
 deferred `finishCurrentTransitionToHome` is held; when B lands Pixel's original `onTasksAppeared` runs (ORIGIN invoker)
 and finishes the recents animation to B.
+
+## v0.8.1 — a swipe during a parallel launch catches it
+
+0.8.0: reverse touches confirmed working. Parallel launch "very strange": the user swipes again ~250 ms after tapping
+B; the new gesture makes Pixel reset the old handler and finish the recents animation (`NOT_RUNNING` ~40 ms after
+"finish-to-home held"), while our spring kept writing B's leash and the next gesture drew B from scratch (no catch,
+leftover crop/scale/alpha). ColorOS: the parallel open is a launch animation (`startParallelOpenAnim` → open record in
+the registry), so a new swipe breaks it like any launch (`ck.g()` → SWIPE_BREAK_LAUNCH). Now the parallel open registers
+in `AnimEngine` as an OPEN handle: `SwipeBreakHook` takes it over at the next gesture's `onRecentsAnimationStart`
+(spring state handed on, alpha restored to 1, gesture TVS draws from then on). If the recents animation ends under it,
+it keeps drawing B until it lands and then skips Pixel's (already done) finish.
