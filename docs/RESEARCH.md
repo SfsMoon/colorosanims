@@ -535,3 +535,22 @@ User: "works just like ColorOS". Saved as `releases/ColorOSAnims-0.5.12.apk`. In
 open (o7a) ↔ swipe-home (ym9) ↔ tap on flying window/icon → reverse (ListenerView touch, ColorOS icon-surface click) →
 LAST_TASK + setWillFinishToHome(false) + shift follows window → Pixel's own state machine resumes the task;
 new swipe during reverse → handed to the new gesture; touches never kill a running close.
+
+## v0.6.0 — launcher content (other icons) scale & alpha, ColorOS style
+
+ColorOS `LauncherContentAnimManager.startLauncherContentAnim` (`kn5`, ~l.470): the launcher DragLayer (or Workspace)
+gets one spring for scale and alpha (`AnimationImpl.h(bf)` / `.e(bf)`, `h8a` stiffness/damping):
+- spring = `kn5.a(type)`: phone tables `o7a.z` (open 420/1.0), `n7a.z` (remote close 300/1.0 | 200/1.0),
+  `ym9.z` (swipe home 300/1.0 | 200/1.0); stiffness / durationScale²;
+- target scale `zqb.g(type).b` = 0.9 on phones (0.94 / 0.96 on some devices);
+- open: scale 1 → 0.9, alpha 1 → 0; close: scale 0.9 → 1, alpha 0 → 1 (+ icon blur, wallpaper "app_exit" zoom — not ported yet).
+
+Pixel: open = `QuickstepTransitionManager.getLauncherContentAnimator(delay, isAppOpening, …)` (Workspace + Hotseat/QSB
+→ `workspaceContentScale`, 350 ms DECELERATE_1_5, no fade); close = `ScalingWorkspaceRevealAnim` (PendingAnimation 1000 ms,
+scale 0.85 → 1 on a PathInterpolator, alpha in the first 20 %, blur).
+
+Port (`ContentAnimHook` + `SpringInterpolator`): ColorOS content springs are critically damped and start at rest, so their
+normalised motion is a fixed curve → sampled once into an Interpolator, duration = time to rest (open 468 ms, close 552 ms).
+Pixel's own animators are re-targeted in place (values / duration / interpolator); open additionally fades Workspace + Hotseat
+to 0 and restores alpha in Pixel's reset runnable. DragLayer is not scaled (Pixel's floating icon lives in it; ColorOS draws
+its icon on a separate surface), so pivots stay per view (hotseat scales around its own center — differs slightly from ColorOS).
