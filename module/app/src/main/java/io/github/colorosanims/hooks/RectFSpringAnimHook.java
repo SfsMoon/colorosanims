@@ -695,8 +695,15 @@ public final class RectFSpringAnimHook {
             if (ended) return;
             xp.log(Log.INFO, TAG, "DIAG Pixel " + why + " on " + pkg + " handler=" + id(handler) + " reversing=" + reversing + " by " + who());
             if (!reversing && animator.isRunning() && calledFromFastFinish()) {
+                if (downForReverse) {
+                    // ColorOS reverses from the click listener on the flying icon surface (ci7 → zh7), not from
+                    // the hidden original icon. Pixel's equivalent surface is the floating icon whose
+                    // ListenerView takes this touch — so this is the moment to reverse.
+                    xp.log(Log.INFO, TAG, "ENGINE touch on flying icon surface of " + pkg + " -> reverse");
+                    if (tryReverse()) return;
+                }
                 // Pixel's ListenerView fast-finishes the floating icon on any touch; ColorOS lets it land.
-                xp.log(Log.INFO, TAG, "ENGINE ignore fastFinish on " + pkg + (downForReverse ? " (armed for reverse)" : " (touch elsewhere)"));
+                xp.log(Log.INFO, TAG, "ENGINE ignore fastFinish on " + pkg + (downForReverse ? " (armed, reverse refused)" : " (touch elsewhere)"));
                 return;
             }
             if (reversing) {

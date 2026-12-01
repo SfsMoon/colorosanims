@@ -519,3 +519,12 @@ ColorOS handles a tap on the flying icon in the icon itself (`ai7`/`bi7` on the 
 Port: hook `TouchInteractionHandler.onInputEvent`; a DOWN inside the target icon (+24 dp) of a close still flying home
 hides that whole touch sequence from TIS; the tap reaches the launcher via the gesture's `InputConsumerProxy` → click → reverse.
 Swipes starting elsewhere are unchanged.
+
+## v0.5.12 — reverse from the flying icon surface (ListenerView), not from the hidden icon's click
+
+0.5.11 log, 2nd cycle: `down touch for reverse` → `fastFinish < ListenerView.handleClose < onControllerInterceptTouchEvent`
+→ (no `icon click` at all). Pixel's `ListenerView` (overlay while the floating icon flies) intercepts the touch; the
+original icon is hidden under the floating copy, so whether a click reaches `ItemClickHandler` is luck.
+ColorOS: the reverse click listener lives on the flying icon surface (`IconSurfaceSession.setOnClickListener(ci7)` →
+`zh7`), not on the original icon. Port: when `ListenerView → FloatingIconView.fastFinish` arrives for a touch armed
+on the window/icon, reverse right there; a later icon click is consumed as "already reversing".
