@@ -294,9 +294,25 @@ public final class RectFSpringAnimHook {
                         return null;
                     }
                 }
+                if (!replayBuffer.isEmpty()) {
+                    // Waiting for the recents animation to finish to the parallel launch: keep the touch stream.
+                    replayBuffer.add(MotionEvent.obtain(ev));
+                    return null;
+                }
                 if (heldDown != null) {
                     if (a == MotionEvent.ACTION_MOVE) {
                         final float slop = 8f * Resources.getSystem().getDisplayMetrics().density;
+                        if (Math.hypot(ev.getRawX() - heldX, ev.getRawY() - heldY) > slop && parallel != null
+                                && parallel.finishForNewGesture(() -> replayHeld(onInput, chain.getThisObject()))) {
+                            // ColorOS retargets the old gesture to LAST_TASK on the appeared task (z74.n / j(LAST_TASK))
+                            // so a new swipe acts on the launching app. Pixel keeps routing it to home while the old
+                            // recents animation lives: finish it to the launching app first, then replay the swipe.
+                            replayBuffer.add(heldDown);
+                            heldDown = null;
+                            replayBuffer.add(MotionEvent.obtain(ev));
+                            xp.log(Log.INFO, TAG, "ENGINE swipe during parallel launch: finishing recents to it, swipe held");
+                            return null;
+                        }
                         if (Math.hypot(ev.getRawX() - heldX, ev.getRawY() - heldY) > slop) {
                             final MotionEvent down = heldDown;
                             heldDown = null;
@@ -468,6 +484,31 @@ public final class RectFSpringAnimHook {
             }
         }
         return null;
+    }
+
+    /** Touch stream held while the recents animation finishes to a parallel launch. */
+    private final List<MotionEvent> replayBuffer = new ArrayList<>();
+    private ParallelOpenHook parallel;
+
+    void setParallelHook(ParallelOpenHook p) {
+        parallel = p;
+    }
+
+    private void replayHeld(Method onInput, Object tis) {
+        final List<MotionEvent> events = new ArrayList<>(replayBuffer);
+        replayBuffer.clear();
+        xp.log(Log.INFO, TAG, "ENGINE replaying " + events.size() + " held touch events as a new gesture");
+        final io.github.libxposed.api.XposedInterface.Invoker<?, ?> invoker =
+                xp.getInvoker(onInput).setType(io.github.libxposed.api.XposedInterface.Invoker.Type.ORIGIN);
+        for (MotionEvent e : events) {
+            try {
+                invoker.invoke(tis, e);
+            } catch (Throwable t) {
+                xp.log(Log.ERROR, TAG, "held touch replay failed", t);
+            } finally {
+                e.recycle();
+            }
+        }
     }
 
     private void clearHeld() {

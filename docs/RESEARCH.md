@@ -720,3 +720,17 @@ the registry), so a new swipe breaks it like any launch (`ck.g()` → SWIPE_BREA
 in `AnimEngine` as an OPEN handle: `SwipeBreakHook` takes it over at the next gesture's `onRecentsAnimationStart`
 (spring state handed on, alpha restored to 1, gesture TVS draws from then on). If the recents animation ends under it,
 it keeps drawing B until it lands and then skips Pixel's (already done) finish.
+
+## v0.8.2 — a swipe during a parallel launch acts on the launching app
+
+0.8.1 log: the swipe during B's parallel open arrives while A's recents animation (end target HOME) still runs, so
+Pixel's TIS picks the launcher input consumer (`previous gesture is still animating to launcher`) — the swipe is spent
+on home and only the next swipe catches B ("can't minimize until it's fully open").
+ColorOS `gesture/c` onTasksAppeared (~l.13955–14160): for a task appearing during a HOME gesture
+(`multiInterruptionHandle`) it sets the end target to LAST_TASK and `z74.n(taskId)` (last started task = B), so the next
+swipe continues the same recents animation on B. Not portable 1:1: Pixel never adds appeared targets to the recents
+targets (`RecentsAnimationCallbacks.onTasksAppeared` only notifies), the next handler's TaskViewSimulator would draw A.
+Equivalent here: when a gesture-bar swipe passes the slop during a parallel launch, the recents animation is finished to
+B right away (Pixel's own `onTasksAppeared` → `onInvalidTasksAppeared` → `finish(false)`), the touch stream is buffered
+until `onRecentsAnimationFinished` (≤250 ms) and then replayed to TIS (ORIGIN invoker). B is then a normal launching app
+still drawn by its spring, and the new gesture catches it through the engine (SWIPE_BREAK).

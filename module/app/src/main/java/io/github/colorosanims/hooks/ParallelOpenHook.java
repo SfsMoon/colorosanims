@@ -74,7 +74,49 @@ public final class ParallelOpenHook {
             }
             return chain.proceed();
         });
+        // Recents animation done → run the held swipe (see finishForNewGesture).
+        for (Method m : handler.getDeclaredMethods()) {
+            if (!m.getName().equals("onRecentsAnimationFinished")) continue;
+            xp.hook(m).intercept(chain -> {
+                final Object r = chain.proceed();
+                firePendingReplay(chain.getThisObject(), "recents finished");
+                return r;
+            });
+        }
+        springs.setParallelHook(this);
         xp.log(Log.INFO, TAG, "Parallel open (launch while a close flies) hooked");
+    }
+
+    private Parallel active;
+    private Runnable pendingReplay;
+    private Object pendingHandler;
+    private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable replayTimeout = () -> firePendingReplay(pendingHandler, "timeout");
+
+    /**
+     * A swipe started while a parallel launch plays: finish the recents animation to the launching app now (Pixel's
+     * own onTasksAppeared path) and run {@code replay} once it has finished.
+     *
+     * @return false if no parallel launch is playing (the caller handles the swipe as usual)
+     */
+    boolean finishForNewGesture(Runnable replay) {
+        final Parallel p = active;
+        if (p == null || p.finishRequested) return false;
+        pendingReplay = replay;
+        pendingHandler = p.handler;
+        p.finishRecentsNow("new swipe");
+        main.postDelayed(replayTimeout, 250);
+        return true;
+    }
+
+    private void firePendingReplay(Object handler, String why) {
+        final Runnable r = pendingReplay;
+        if (r == null || (handler != null && handler != pendingHandler)) return;
+        pendingReplay = null;
+        pendingHandler = null;
+        main.removeCallbacks(replayTimeout);
+        xp.log(Log.INFO, TAG, "ENGINE held swipe released (" + why + ")");
+        main.post(r);
     }
 
     private void noteClick(Object view, Object itemInfo) throws Exception {
@@ -170,6 +212,7 @@ public final class ParallelOpenHook {
         private Method mCornerRadius;
         private boolean done;
         private boolean takenOver;
+        boolean finishRequested;
         private final MotionState last = new MotionState();
 
         Parallel(Object handler, Method appeared, Object[] args, Object target, String pkg, RectF icon) {
@@ -186,7 +229,22 @@ public final class ParallelOpenHook {
                     android.content.res.Resources.getSystem().getDisplayMetrics().heightPixels));
         }
 
+        /** Pixel's own onTasksAppeared: finish the recents animation to B (B keeps being drawn by our spring). */
+        void finishRecentsNow(String why) {
+            if (finishRequested) return;
+            finishRequested = true;
+            springs.setParallelOpen(handler, false);
+            if (!recentsAlive()) return;
+            xp.log(Log.INFO, TAG, "ENGINE PARALLEL-OPEN " + pkg + ": recents animation finishes to it (" + why + ")");
+            try {
+                xp.getInvoker(appeared).setType(XposedInterface.Invoker.Type.ORIGIN).invoke(handler, args);
+            } catch (Throwable t) {
+                xp.log(Log.ERROR, TAG, "parallel open: finishing recents to " + pkg + " failed", t);
+            }
+        }
+
         void start() {
+            active = this;
             springs.setParallelOpen(handler, true);
             // ColorOS: show the appeared leash above the closing app, transparent until the spring draws it.
             new SurfaceControl.Transaction().setVisibility(leash, true).setAlpha(leash, 0f)
@@ -247,6 +305,7 @@ public final class ParallelOpenHook {
         public void onEnd(RectSpringAnimator a, boolean natural) {
             if (done) return;
             done = true;
+            if (active == this) active = null;
             springs.setParallelOpen(handler, false);
             final AnimEngine engine = AnimEngine.get();
             if (takenOver) {
@@ -259,17 +318,11 @@ public final class ParallelOpenHook {
             if (engine != null) engine.unregister(this, null, false);
             final ContentEngine content = ContentEngine.get();
             if (content != null) content.settleBehindApp("parallel launch done " + pkg);
-            if (!recentsAlive()) {
+            if (finishRequested || !recentsAlive()) {
                 xp.log(Log.INFO, TAG, "ENGINE PARALLEL-OPEN " + pkg + " landed (recents animation already finished)");
                 return;
             }
-            xp.log(Log.INFO, TAG, "ENGINE PARALLEL-OPEN " + pkg + " landed, recents animation finishes to it");
-            try {
-                // Pixel's own handling: finish the recents animation to the appeared task.
-                xp.getInvoker(appeared).setType(XposedInterface.Invoker.Type.ORIGIN).invoke(handler, args);
-            } catch (Throwable t) {
-                xp.log(Log.ERROR, TAG, "parallel open: finishing recents to " + pkg + " failed", t);
-            }
+            finishRecentsNow("landed");
         }
 
         private boolean recentsAlive() {
