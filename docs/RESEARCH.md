@@ -673,3 +673,20 @@ User asked to drop the 0.7.1/0.7.2 workarounds and do it exactly like ColorOS. F
   - `nj2.C` ×1000 → per second; `hw2.r` = lerp with fallback to the upper bound, `hw2.z` = clamp |v|.
   Ported as `physics/FlingVelocity`, used for **all** gesture closes (fresh swipe and caught window). Remote close
   (back) unchanged. Note this also changes the plain swipe-home feel: far less upward y velocity, faster shrink.
+
+## v0.7.4 — reversing window takes touches (ColorOS disableInputConsumer)
+
+0.7.3 touch log:
+- normal launch: a tap at 50 ms → `InputDispatcher: No new touched window at (778,1740)`. Input regions follow the
+  leash transform (SurfaceFlinger window infos), so during an open the app only gets touches inside its current rect —
+  same on ColorOS (it only hands *key* events over at a progress threshold: `LauncherAnimationRunner.b` →
+  `setInterceptKeyEventEnabled(false, …)`, an oplus system API).
+- reverse: every touch went to `recents_animation_input_consumer` → our proxy swallowed it until the spring landed and
+  Pixel resumed the task (~500 ms dead window).
+ColorOS `zh7` (click reverse, `tryReverseRecentAnim`) calls `qz8.f()` → `cv0(5)` → `r49.u(…, false,
+"disableInputConsumer")` → `IRecentsAnimationController.setInputConsumerEnabled(false)`. Ported in `tryReverse()`
+(off the UI thread, like Pixel's `enableInputConsumer`). AOSP keeps focus on the transient-hide task while the recents
+transition plays (`TransitionController.shouldKeepFocus`), so the touch reaches the app. A new gesture re-enables the
+consumer through Pixel's own `startInterceptingTouchesForGesture`.
+Pixel counterpart of ColorOS `OplusResetGestureInputConsumer` (`gq7`): `ResetGestureInputConsumer` →
+`finishRunningRecentsAnimation`.

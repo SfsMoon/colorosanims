@@ -577,6 +577,24 @@ public final class RectFSpringAnimHook {
         }
     }
 
+    /** RecentsAnimationController.mController.setInputConsumerEnabled(false), off the UI thread like Pixel's enable. */
+    private void disableInputConsumer(Object controller) {
+        try {
+            final Object compat = Reflect.field(controller.getClass(), "mController").get(controller);
+            final Method set = Reflect.method(compat.getClass(), "setInputConsumerEnabled", boolean.class);
+            android.os.AsyncTask.THREAD_POOL_EXECUTOR.execute(() -> {
+                try {
+                    set.invoke(compat, false);
+                    xp.log(Log.INFO, TAG, "ENGINE recents input consumer disabled (reverse: app takes touches)");
+                } catch (Throwable t) {
+                    xp.log(Log.ERROR, TAG, "setInputConsumerEnabled(false) failed", t);
+                }
+            });
+        } catch (Throwable t) {
+            xp.log(Log.ERROR, TAG, "disableInputConsumer failed", t);
+        }
+    }
+
     private int screenHeight(Object handler) {
         try {
             if (handler != null) return (int) fullWindowRect((Context) fHandlerContext.get(handler)).height();
@@ -752,6 +770,11 @@ public final class RectFSpringAnimHook {
                 } catch (Throwable t) {
                     xp.log(Log.ERROR, TAG, "setWillFinishToHome(false) failed", t);
                 }
+                // ColorOS zh7.tryReverseRecentAnim → qz8.f() = disableInputConsumer: the reversing app takes touches
+                // right away. Shell keeps focus on the transient-hide task while the recents transition plays
+                // (TransitionController.shouldKeepFocus), so with the recents input consumer gone the touch reaches
+                // the app window, whose input region follows its leash transform.
+                disableInputConsumer(controller);
                 // ColorOS redirectAllRecentsEndTargetTo(LAST_TASK): end target switches at reverse start.
                 // (Pixel's launcher-state guard is suppressed while the reverse flies.) With a non-launcher
                 // target a new swipe makes Pixel hand the recents animation over (cancelCurrentAnimation)
