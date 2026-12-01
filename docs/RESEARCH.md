@@ -451,3 +451,16 @@ But the 400 ms safety net fired anyway (`gesture did not resume by itself`) beca
 `mRecentsAnimationController` after `resumeLastTask`, and called `resumeLastTask()` a second time.
 ColorOS has no such fallback at all (only the state machine finishes the gesture). Fix: hook `resumeLastTask` to
 record that it ran; the fallback only fires if it never did.
+
+## v0.5.6 — setWillFinishToHome(false) on reverse (ColorOS redirectAllRecentsEndTargetTo)
+
+0.5.5 Shell log after a clean launcher-side chain:
+`RecentsController.finishInner: toHome=false userLeave=false willFinishToHome=true … Non-transition affecting wct`
+→ Shell kept home on top (Pixel set `setWillFinishToHome(true)` when the gesture ended toward HOME,
+`AbsSwipeUpHandler` ~l.2334). Symptoms: window vanishes when it reaches full size, swipes/taps on it hit the launcher
+(app drawer opens).
+
+ColorOS `fxa.c` = `TaskViewInterruptAnimTouchController.redirectAllRecentsEndTargetTo(target)`:
+`GestureState.setEndTarget(target, false)` + launcher state for target + `RecentsAnimationController.o(target.isLauncher)`
+(`qz8.o` = setWillFinishToHome) + `we7.o0 = true`.
+Port: `RecentsAnimationController.setWillFinishToHome(false)` at reverse start (end target still set on landing).

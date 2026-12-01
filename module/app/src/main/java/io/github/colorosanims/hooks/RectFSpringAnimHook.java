@@ -513,6 +513,16 @@ public final class RectFSpringAnimHook {
                 mainHandler.removeCallbacks(deferredEnd);
                 pendingPixelEnd = false;
                 final RectF full = fullWindowRect((Context) fHandlerContext.get(handler));
+                // ColorOS fxa.redirectAllRecentsEndTargetTo(LAST_TASK): recentsController.setWillFinishToHome(
+                // target.isLauncher = false). Without it Shell keeps willFinishToHome=true from the home gesture
+                // and finish(toHome=false) leaves home on top: the window vanishes and touches hit the launcher.
+                final Object controller = fRecentsController.get(handler);
+                try {
+                    Reflect.method(controller.getClass(), "setWillFinishToHome", boolean.class).invoke(controller, false);
+                    xp.log(Log.INFO, TAG, "ENGINE " + pkg + ": setWillFinishToHome(false)");
+                } catch (Throwable t) {
+                    xp.log(Log.ERROR, TAG, "setWillFinishToHome(false) failed", t);
+                }
                 reversing = true;
                 xp.log(Log.INFO, TAG, "ENGINE REVERSE-TO-OPEN " + pkg + " from "
                         + animator.getCurrentRect().toShortString() + " -> " + full.toShortString());
