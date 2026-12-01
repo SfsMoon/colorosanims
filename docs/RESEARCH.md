@@ -734,3 +734,22 @@ Equivalent here: when a gesture-bar swipe passes the slop during a parallel laun
 B right away (Pixel's own `onTasksAppeared` → `onInvalidTasksAppeared` → `finish(false)`), the touch stream is buffered
 until `onRecentsAnimationFinished` (≤250 ms) and then replayed to TIS (ORIGIN invoker). B is then a normal launching app
 still drawn by its spring, and the new gesture catches it through the engine (SWIPE_BREAK).
+
+## v0.8.3 — parallel launch caught by the next swipe, ColorOS way (no early finish)
+
+User: no crutches (0.8.2 finished the recents animation early and buffered the swipe). Ported the ColorOS
+`multiInterruptionHandle` path instead (`gesture/c` onTasksAppeared ~l.13955–14160):
+- old gesture → end target LAST_TASK (`z74.j(LAST_TASK, false)`) and its task becomes the appeared app B (`z74.n(taskId)`):
+  Pixel `GestureState.setEndTarget` + `updateRunningTask(new CachedTaskInfo([B, …]))`. Pixel's
+  `TouchInteractionHandler.createGestureState` gives a gesture continuing a running recents animation the previous
+  gesture's running task, so the next swipe is on B; with a non-launcher end target TIS no longer picks the launcher
+  consumer and `onConsumerAboutToBeSwitched` cancels instead of finishing (same path as a swipe during a reverse);
+- `setWillFinishToHome(false)`; `updateSysUiFlags` fed 0 while the parallel launch owns the animation;
+  `onInvalidStateReached` / `maybeUpdateRecentsAttachedState` suppressed (as during a reverse);
+- B joins the recents targets for the continuing gesture (ColorOS merges appeared targets): at the consumer switch a new
+  `RecentsAnimationTargets` (old apps + B with the closing target mode, shared release checks) replaces
+  `TaskAnimationManager.mTargets`. A new object so the old gesture's window animation (own targets object) never draws B;
+- A is not interrupted: Pixel's end/cancel of A's window animation is ignored, A lands on its own; its handler's deferred
+  `finishCurrentTransitionToHome` stays held for good (the animation belongs to the new gesture);
+- the new gesture's `onRecentsAnimationStart` takes B's parallel spring through the engine (SWIPE_BREAK).
+Removed 0.8.2's early finish + touch replay.

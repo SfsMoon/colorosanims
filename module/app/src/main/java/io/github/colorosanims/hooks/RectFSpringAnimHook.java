@@ -223,8 +223,8 @@ public final class RectFSpringAnimHook {
 
         // (1) keep the gesture alive while our close spring flies
         xp.hook(mFinishToHome).intercept(chain -> {
-            if (parallelOpen.containsKey(chain.getThisObject())) {
-                xp.log(Log.INFO, TAG, "ENGINE finish-to-home held: a parallel launch owns this recents animation");
+            if (parallelOpen.containsKey(chain.getThisObject()) || retired.containsKey(chain.getThisObject())) {
+                xp.log(Log.INFO, TAG, "ENGINE finish-to-home held: the recents animation belongs to a parallel launch / newer gesture");
                 return null;
             }
             final Driver d = driverFor(chain.getThisObject());
@@ -257,6 +257,9 @@ public final class RectFSpringAnimHook {
             final Driver d = driverFor(chain.getThisObject());
             if (d != null && d.reversing && !d.takenOver) {
                 return chain.proceed(new Object[]{Math.max(0f, d.animator.progress())});
+            }
+            if (parallelOpen.containsKey(chain.getThisObject()) || retired.containsKey(chain.getThisObject())) {
+                return chain.proceed(new Object[]{0f}); // ColorOS: the animation now ends in the launching app
             }
             return chain.proceed();
         });
@@ -294,25 +297,9 @@ public final class RectFSpringAnimHook {
                         return null;
                     }
                 }
-                if (!replayBuffer.isEmpty()) {
-                    // Waiting for the recents animation to finish to the parallel launch: keep the touch stream.
-                    replayBuffer.add(MotionEvent.obtain(ev));
-                    return null;
-                }
                 if (heldDown != null) {
                     if (a == MotionEvent.ACTION_MOVE) {
                         final float slop = 8f * Resources.getSystem().getDisplayMetrics().density;
-                        if (Math.hypot(ev.getRawX() - heldX, ev.getRawY() - heldY) > slop && parallel != null
-                                && parallel.finishForNewGesture(() -> replayHeld(onInput, chain.getThisObject()))) {
-                            // ColorOS retargets the old gesture to LAST_TASK on the appeared task (z74.n / j(LAST_TASK))
-                            // so a new swipe acts on the launching app. Pixel keeps routing it to home while the old
-                            // recents animation lives: finish it to the launching app first, then replay the swipe.
-                            replayBuffer.add(heldDown);
-                            heldDown = null;
-                            replayBuffer.add(MotionEvent.obtain(ev));
-                            xp.log(Log.INFO, TAG, "ENGINE swipe during parallel launch: finishing recents to it, swipe held");
-                            return null;
-                        }
                         if (Math.hypot(ev.getRawX() - heldX, ev.getRawY() - heldY) > slop) {
                             final MotionEvent down = heldDown;
                             heldDown = null;
@@ -350,6 +337,15 @@ public final class RectFSpringAnimHook {
         xp.hook(Reflect.method(handler, "onConsumerAboutToBeSwitched")).intercept(chain -> {
             final Driver d = driverFor(chain.getThisObject());
             final Object r = chain.proceed();
+            if (parallelOpen.containsKey(chain.getThisObject())) {
+                // ColorOS: the appeared app took this recents animation over (LAST_TASK on it); the new gesture
+                // continues it on that app, the closing window keeps flying to its icon on its own.
+                retired.put(chain.getThisObject(), Boolean.TRUE);
+                mergeAppearedIntoTargets(chain.getThisObject());
+                xp.log(Log.INFO, TAG, "ENGINE new gesture during a parallel launch: recents animation continues on it"
+                        + (d != null ? ", " + d.pkg + " keeps flying" : ""));
+                return r;
+            }
             if (d != null && !d.ended && d.animator.isRunning()) {
                 xp.log(Log.INFO, TAG, "ENGINE new gesture during " + (d.reversing ? "reverse " : "fly-home ") + d.pkg
                         + ": window handed to it at " + d.animator.getCurrentRect().toShortString());
@@ -372,6 +368,7 @@ public final class RectFSpringAnimHook {
             xp.hook(m).intercept(chain -> {
                 final Driver d = driverFor(chain.getThisObject());
                 if (d != null && d.reversing && !d.ended) return null;
+                if (parallelOpen.containsKey(chain.getThisObject()) || retired.containsKey(chain.getThisObject())) return null;
                 return chain.proceed();
             });
         }
@@ -385,6 +382,10 @@ public final class RectFSpringAnimHook {
                 if (d != null && d.reversing && !d.ended) {
                     xp.log(Log.INFO, TAG, "ENGINE suppress onInvalidStateReached(" + chain.getArg(0) + ", " + chain.getArg(1)
                             + ") during reverse " + d.pkg);
+                    return null;
+                }
+                if (parallelOpen.containsKey(chain.getThisObject()) || retired.containsKey(chain.getThisObject())) {
+                    xp.log(Log.INFO, TAG, "ENGINE suppress onInvalidStateReached during a parallel launch");
                     return null;
                 }
                 return chain.proceed();
@@ -486,30 +487,8 @@ public final class RectFSpringAnimHook {
         return null;
     }
 
-    /** Touch stream held while the recents animation finishes to a parallel launch. */
-    private final List<MotionEvent> replayBuffer = new ArrayList<>();
-    private ParallelOpenHook parallel;
-
-    void setParallelHook(ParallelOpenHook p) {
-        parallel = p;
-    }
-
-    private void replayHeld(Method onInput, Object tis) {
-        final List<MotionEvent> events = new ArrayList<>(replayBuffer);
-        replayBuffer.clear();
-        xp.log(Log.INFO, TAG, "ENGINE replaying " + events.size() + " held touch events as a new gesture");
-        final io.github.libxposed.api.XposedInterface.Invoker<?, ?> invoker =
-                xp.getInvoker(onInput).setType(io.github.libxposed.api.XposedInterface.Invoker.Type.ORIGIN);
-        for (MotionEvent e : events) {
-            try {
-                invoker.invoke(tis, e);
-            } catch (Throwable t) {
-                xp.log(Log.ERROR, TAG, "held touch replay failed", t);
-            } finally {
-                e.recycle();
-            }
-        }
-    }
+    /** Gesture handlers whose recents animation was handed to a newer gesture during a parallel launch. */
+    private final Map<Object, Boolean> retired = Collections.synchronizedMap(new WeakHashMap<>());
 
     private void clearHeld() {
         if (heldDown != null) {
@@ -595,6 +574,92 @@ public final class RectFSpringAnimHook {
     void setParallelOpen(Object handler, boolean on) {
         if (on) parallelOpen.put(handler, Boolean.TRUE);
         else parallelOpen.remove(handler);
+    }
+
+    /**
+     * ColorOS task-appeared during a HOME gesture ({@code multiInterruptionHandle}): the old gesture now ends in the
+     * appeared app B — end target LAST_TASK, B is the gesture's task ({@code z74.n}), willFinishToHome false — and B's
+     * target joins the recents targets, so a new swipe continues this recents animation on B.
+     */
+    void retargetToAppeared(Object handler, Object target) {
+        try {
+            final Object controller = fRecentsController.get(handler);
+            if (controller != null) {
+                Reflect.method(controller.getClass(), "setWillFinishToHome", boolean.class).invoke(controller, false);
+            }
+            final Object gs = fGestureState.get(handler);
+            mSetEndTarget.invoke(gs, lastTaskTarget, false);
+            // Running task of the old gesture = B: a continued gesture takes it over (createGestureState).
+            final Object taskInfo = Reflect.field(target.getClass(), "taskInfo").get(target);
+            final Object oldRunning = mGetRunningTask.invoke(gs);
+            final Class<?> cachedCls = mGetRunningTask.getReturnType();
+            final java.util.List<Object> tasks = new java.util.ArrayList<>();
+            tasks.add(taskInfo);
+            int display = 0, desk = -1;
+            if (oldRunning != null) {
+                try {
+                    final java.util.List<?> all = (java.util.List<?>) Reflect.field(cachedCls, "mAllCachedTasks").get(oldRunning);
+                    final int bId = (int) Reflect.field(taskInfo.getClass(), "taskId").get(taskInfo);
+                    if (all != null) {
+                        for (Object o : all) {
+                            if ((int) Reflect.field(o.getClass(), "taskId").get(o) != bId) tasks.add(o);
+                        }
+                    }
+                    display = Reflect.field(cachedCls, "mDisplayId").getInt(oldRunning);
+                    desk = Reflect.field(cachedCls, "mActiveDeskId").getInt(oldRunning);
+                } catch (Throwable ignored) {
+                }
+            }
+            final Object cached = cachedCls.getDeclaredConstructor(java.util.List.class, Context.class, int.class, int.class)
+                    .newInstance(tasks, fHandlerContext.get(handler), display, desk);
+            Reflect.method(gs.getClass(), "updateRunningTask", cachedCls).invoke(gs, cached);
+            appearedTargets.put(handler, target);
+            xp.log(Log.INFO, TAG, "ENGINE parallel launch: gesture retargeted to the appeared app (LAST_TASK, running task)");
+        } catch (Throwable t) {
+            xp.log(Log.ERROR, TAG, "parallel launch: retarget failed", t);
+        }
+    }
+
+    /** handler → appeared (parallel launch) target, merged into the recents targets when a new gesture continues. */
+    private final Map<Object, Object> appearedTargets = Collections.synchronizedMap(new WeakHashMap<>());
+
+    /**
+     * ColorOS merges the appeared task into the recents targets for the continuing gesture. A new targets object (old
+     * apps + B as a closing app) replaces TaskAnimationManager.mTargets, so the old gesture — whose window animation
+     * still draws A from its own targets object — never transforms B. Release checks are shared.
+     */
+    private void mergeAppearedIntoTargets(Object handler) {
+        final Object target = appearedTargets.remove(handler);
+        if (target == null) return;
+        try {
+            final Object tam = Reflect.field(handler.getClass(), "mTaskAnimationManager").get(handler);
+            final Field fTargets = Reflect.field(tam.getClass(), "mTargets");
+            final Object targets = fTargets.get(tam);
+            if (targets == null) return;
+            final int mode = Reflect.field(targets.getClass(), "targetMode").getInt(targets);
+            Reflect.field(target.getClass(), "mode").setInt(target, mode);
+            final Object[] apps = (Object[]) Reflect.field(targets.getClass(), "unfilteredApps").get(targets);
+            final Object[] grown = (Object[]) java.lang.reflect.Array.newInstance(apps.getClass().getComponentType(), apps.length + 1);
+            System.arraycopy(apps, 0, grown, 0, apps.length);
+            grown[apps.length] = target;
+            final Object wallpapers = Reflect.field(targets.getClass(), "wallpapers").get(targets);
+            final Object nonApps = Reflect.field(targets.getClass(), "nonApps").get(targets);
+            final Object insets = Reflect.field(targets.getClass(), "homeContentInsets").get(targets);
+            final Object extras = Reflect.field(targets.getClass(), "extras").get(targets);
+            java.lang.reflect.Constructor<?> ctor = null;
+            for (java.lang.reflect.Constructor<?> c : targets.getClass().getDeclaredConstructors()) {
+                if (c.getParameterCount() == 5) ctor = c;
+            }
+            if (ctor == null) throw new NoSuchMethodException("RecentsAnimationTargets(5)");
+            ctor.setAccessible(true);
+            final Object merged = ctor.newInstance(grown, wallpapers, nonApps, insets, extras);
+            final Field checks = Reflect.field(targets.getClass(), "mReleaseChecks");
+            checks.set(merged, checks.get(targets));
+            fTargets.set(tam, merged);
+            xp.log(Log.INFO, TAG, "ENGINE parallel launch: appeared app joins the recents targets for the new gesture");
+        } catch (Throwable t) {
+            xp.log(Log.ERROR, TAG, "parallel launch: target merge failed", t);
+        }
     }
 
     /** Package whose close is flying home for this gesture handler (not reversing), else null. */
@@ -915,6 +980,10 @@ public final class RectFSpringAnimHook {
         void pixelWantsEnd(String why, boolean cancel) {
             if (ended) return;
             xp.log(Log.INFO, TAG, "DIAG Pixel " + why + " on " + pkg + " handler=" + id(handler) + " reversing=" + reversing + " by " + who());
+            if (handler != null && animator.isRunning() && (parallelOpen.containsKey(handler) || retired.containsKey(handler))) {
+                xp.log(Log.INFO, TAG, "ENGINE ignore Pixel " + why + " on " + pkg + ": it lands on its own (parallel launch)");
+                return;
+            }
             if (!reversing && animator.isRunning() && calledFromFastFinish()) {
                 if (downForReverse) {
                     // ColorOS reverses from the click listener on the flying icon surface (ci7 → zh7), not from
