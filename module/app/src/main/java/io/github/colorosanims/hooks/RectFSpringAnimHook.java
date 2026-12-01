@@ -197,6 +197,7 @@ public final class RectFSpringAnimHook {
             if (result instanceof Object[] && ((Object[]) result).length > 0 && ((Object[]) result)[0] != null) {
                 animHandlers.put(((Object[]) result)[0], chain.getThisObject());
             }
+            xp.log(Log.INFO, TAG, "DIAG createWindowAnimationToHome handler=" + id(chain.getThisObject()) + " by " + who());
             return result;
         });
         for (Method m : handler.getDeclaredMethods()) {
@@ -225,6 +226,8 @@ public final class RectFSpringAnimHook {
         xp.hook(onMotion).intercept(chain -> {
             final MotionEvent ev = (MotionEvent) chain.getArg(0);
             if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                xp.log(Log.INFO, TAG, "DIAG proxy DOWN proxy=" + id(chain.getThisObject()) + " t=" + ev.getEventTime()
+                        + " down=" + ev.getDownTime() + " xy=" + (int) ev.getRawX() + "," + (int) ev.getRawY());
                 final Driver d = driverForProxy(chain.getThisObject());
                 if (d != null && !d.ended) {
                     d.downForReverse = d.reversing || (d.animator.isRunning() && d.hit(ev.getRawX(), ev.getRawY()));
@@ -241,6 +244,8 @@ public final class RectFSpringAnimHook {
         final Method endRunning = Reflect.method(handler, "endRunningWindowAnim", boolean.class);
         xp.hook(endRunning).intercept(chain -> {
             final Driver d = driverFor(chain.getThisObject());
+            xp.log(Log.INFO, TAG, "DIAG endRunningWindowAnim handler=" + id(chain.getThisObject()) + " cancel=" + chain.getArg(0)
+                    + " driver=" + (d != null) + " by " + who());
             if (d != null && (d.reversing || d.downForReverse) && calledFromTouchDown()) {
                 xp.log(Log.INFO, TAG, "ENGINE keep window anim on touch-down (" + (d.reversing ? "reversing" : "down for reverse") + ")");
                 return null;
@@ -302,6 +307,27 @@ public final class RectFSpringAnimHook {
             }
         }
         return null;
+    }
+
+    /** Compact Pixel call chain for diagnostics: launcher/quickstep frames only. */
+    static String who() {
+        final StringBuilder sb = new StringBuilder();
+        int n = 0;
+        for (StackTraceElement e : new Throwable().getStackTrace()) {
+            final String c = e.getClassName();
+            if (c.startsWith("io.github.colorosanims") || c.startsWith("io.github.libxposed")
+                    || c.startsWith("org.lsposed") || c.startsWith("java.") || c.startsWith("LSP")
+                    || c.contains("Hooker") || c.startsWith("dalvik.")) continue;
+            if (!(c.startsWith("com.android.") || c.startsWith("android.view.") || c.startsWith("android.os.Handler"))) continue;
+            final String simple = c.substring(c.lastIndexOf('.') + 1);
+            sb.append(n == 0 ? "" : " < ").append(simple).append('.').append(e.getMethodName());
+            if (++n >= 7) break;
+        }
+        return sb.toString();
+    }
+
+    static String id(Object o) {
+        return o == null ? "null" : Integer.toHexString(System.identityHashCode(o));
     }
 
     /** Pixel's touch-down callback is AbsSwipeUpHandler.lambda$new$N → endRunningWindowAnim. */
@@ -366,7 +392,7 @@ public final class RectFSpringAnimHook {
             engine.register(d);
         }
         xp.log(Log.DEBUG, TAG, "close " + preset + " " + pkg + " " + start.toShortString() + " -> "
-                + target.toShortString() + (inherited != null ? " (inherited)" : "") + (handler != null ? " (gesture)" : ""));
+                + target.toShortString() + (inherited != null ? " (inherited)" : "") + (handler != null ? " (gesture " + id(handler) + ")" : ""));
     }
 
     private static boolean isGestureCaller() {
@@ -512,6 +538,7 @@ public final class RectFSpringAnimHook {
          */
         void pixelWantsEnd(String why, boolean cancel) {
             if (ended) return;
+            xp.log(Log.INFO, TAG, "DIAG Pixel " + why + " on " + pkg + " handler=" + id(handler) + " reversing=" + reversing + " by " + who());
             if (reversing) {
                 // A new gesture / invalidation took the window: yield in place (ColorOS prior-client rule).
                 xp.log(Log.INFO, TAG, "ENGINE reverse " + pkg + " displaced by Pixel " + why + ", stopping in place");
