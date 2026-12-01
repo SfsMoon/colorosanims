@@ -408,3 +408,20 @@ Port: DOWN on window/icon arms (`downForReverse`) and Pixel's `endRunningWindowA
 reversing; `ItemClickHandler.startAppShortcutOrInfoActivity` → `onIconClick(pkg)` reverses and consumes;
 `setEndTarget(LAST_TASK, false)`; spring lands → listeners' normal `onAnimationEnd` → Pixel resumes the task.
 Fallback after 400 ms: `resumeLastTask()` if the recents controller is still alive (logged as WARN).
+
+## v0.5.2 — one animation per task (ColorOS prior-client rule)
+
+0.5.1 log + screenshot: reverse worked, but a new swipe gesture started while the reverse was running
+(`register #33 CLOSE … (gesture) (running=2)`); Pixel's end() on the old one was ignored "during reverse",
+so two animators wrote the same task leash → double animation, a stuck cropped window strip, ~1 s of no input.
+Pixel's post-gesture input consumer is `InputProxyHandlerFactory` → `LauncherInputConsumer` (forwards touches
+into the launcher), so the tap itself does not start a gesture.
+
+ColorOS: `x52` (`ClientAnimationRecord`) — a new animation for the same task displaces the prior one
+(`priorClientDecide`, `inheritWindowStateFrom`, `setSpringConnectedFromPrior`); its touch-down predicate
+`i3.R()` never ends the running window animation.
+
+Port: `AnimEngine.interruptAll(pkg)` on every non-inheriting close start; Pixel end()/cancel() during a reverse
+= displaced → stop in place, no LAST_TASK resume; Pixel's `endRunningWindowAnim` is only suppressed when it comes
+from the touch-down callback (`AbsSwipeUpHandler.lambda$new$*`), never from `invalidateHandler` /
+`onActivityRestartAttempt`.

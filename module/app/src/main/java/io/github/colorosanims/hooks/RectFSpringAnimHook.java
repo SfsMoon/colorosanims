@@ -241,8 +241,8 @@ public final class RectFSpringAnimHook {
         final Method endRunning = Reflect.method(handler, "endRunningWindowAnim", boolean.class);
         xp.hook(endRunning).intercept(chain -> {
             final Driver d = driverFor(chain.getThisObject());
-            if (d != null && (d.reversing || d.downForReverse)) {
-                xp.log(Log.INFO, TAG, "ENGINE keep window anim (" + (d.reversing ? "reversing" : "down for reverse") + ")");
+            if (d != null && (d.reversing || d.downForReverse) && calledFromTouchDown()) {
+                xp.log(Log.INFO, TAG, "ENGINE keep window anim on touch-down (" + (d.reversing ? "reversing" : "down for reverse") + ")");
                 return null;
             }
             return chain.proceed();
@@ -304,6 +304,15 @@ public final class RectFSpringAnimHook {
         return null;
     }
 
+    /** Pixel's touch-down callback is AbsSwipeUpHandler.lambda$new$N → endRunningWindowAnim. */
+    private static boolean calledFromTouchDown() {
+        for (StackTraceElement e : new Throwable().getStackTrace()) {
+            if (e.getClassName().startsWith(SWIPE_HANDLER) && e.getMethodName().startsWith("lambda$new$")) return true;
+            if (e.getMethodName().equals("invalidateHandler") || e.getMethodName().equals("onActivityRestartAttempt")) return false;
+        }
+        return false;
+    }
+
     private String gesturePackage(Object handler) {
         if (handler == null || fGestureState == null) return null;
         try {
@@ -352,7 +361,10 @@ public final class RectFSpringAnimHook {
             d.animator.setTrackRatio(Tracking.ratioFor(target));
             d.animator.start(start, target, v, preset);
         }
-        if (engine != null) engine.register(d);
+        if (engine != null) {
+            if (inherited == null) engine.interruptAll(pkg, d);
+            engine.register(d);
+        }
         xp.log(Log.DEBUG, TAG, "close " + preset + " " + pkg + " " + start.toShortString() + " -> "
                 + target.toShortString() + (inherited != null ? " (inherited)" : "") + (handler != null ? " (gesture)" : ""));
     }
@@ -501,7 +513,9 @@ public final class RectFSpringAnimHook {
         void pixelWantsEnd(String why, boolean cancel) {
             if (ended) return;
             if (reversing) {
-                xp.log(Log.INFO, TAG, "ENGINE ignoring Pixel " + why + " during reverse");
+                // A new gesture / invalidation took the window: yield in place (ColorOS prior-client rule).
+                xp.log(Log.INFO, TAG, "ENGINE reverse " + pkg + " displaced by Pixel " + why + ", stopping in place");
+                interrupt();
                 return;
             }
             if (!animator.isRunning()) {
@@ -545,6 +559,10 @@ public final class RectFSpringAnimHook {
                 } catch (Throwable t) {
                     xp.log(Log.WARN, TAG, "onAnimationEnd threw", t);
                 }
+            }
+            if (reversing && takenOver) {
+                xp.log(Log.INFO, TAG, "ENGINE REVERSE-TO-OPEN " + pkg + " displaced, old gesture left to Pixel");
+                return;
             }
             if (reversing) {
                 xp.log(Log.INFO, TAG, "ENGINE REVERSE-TO-OPEN " + pkg + " landed, gesture ends as LAST_TASK");

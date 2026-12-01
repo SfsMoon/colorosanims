@@ -125,6 +125,21 @@ public final class AnimEngine {
         return null;
     }
 
+    /**
+     * ColorOS keeps one animation per task: a new one for {@code pkg} displaces every running one
+     * ({@code ClientAnimationRecord} prior-client handling). Used when the new animation does not
+     * inherit state (a fresh swipe starts from the finger).
+     */
+    public synchronized void interruptAll(String pkg, Handle except) {
+        if (pkg == null) return;
+        for (Handle h : new ArrayList<>(running)) {
+            if (h == except || !pkg.equals(h.pkg())) continue;
+            log("DISPLACE " + h.kind() + " " + pkg + " " + h.describe() + " by a new animation");
+            running.remove(h);
+            h.interrupt();
+        }
+    }
+
     private void log(String msg) {
         xp.log(Log.INFO, TAG, "ENGINE " + msg);
     }
