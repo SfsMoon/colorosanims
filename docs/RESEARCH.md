@@ -442,3 +442,12 @@ Fix (ColorOS sets LAST_TASK in its reverse-success path and never resets mid-rev
 - `onInvalidStateReached` suppressed while a reverse is in flight;
 - `fastFinish` from `FloatingIconView` ignored while the touch is armed for reverse (ColorOS icon surface consumes
   the touch instead of fast-finishing).
+
+## v0.5.5 — reverse completes through Pixel's own state machine
+
+0.5.4 log: full chain works — `ignore fastFinish` → `REVERSE-TO-OPEN` → `icon click … consumed` → `landed, gesture
+ends as LAST_TASK` → `reset < AbsSwipeUpHandler.resumeLastTask` (Pixel's state machine resumed the task itself).
+But the 400 ms safety net fired anyway (`gesture did not resume by itself`) because Pixel does not null
+`mRecentsAnimationController` after `resumeLastTask`, and called `resumeLastTask()` a second time.
+ColorOS has no such fallback at all (only the state machine finishes the gesture). Fix: hook `resumeLastTask` to
+record that it ran; the fallback only fires if it never did.

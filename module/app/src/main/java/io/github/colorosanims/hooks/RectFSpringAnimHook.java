@@ -86,6 +86,8 @@ public final class RectFSpringAnimHook {
     // AbsSwipeUpHandler
     private Field fGestureState, fRecentsController, fAnimationCanceled, fHandlerContext, fInputProxy;
     private Method mGetRunningTask, mResumeLastTask, mFinishToHome, mSetEndTarget;
+    /** Handlers whose resumeLastTask() already ran (by Pixel or by us). */
+    private final Map<Object, Boolean> resumedHandlers = new WeakHashMap<>();
     private Object lastTaskTarget;
 
     public RectFSpringAnimHook(XposedModule xp, ClassLoader cl) {
@@ -215,6 +217,16 @@ public final class RectFSpringAnimHook {
                 return null;
             }
             if (d != null && d.reversing) return null; // we finish as LAST_TASK instead
+            return chain.proceed();
+        });
+
+        // Track the real resume (Pixel's own state machine) so the safety net never double-finishes.
+        xp.hook(mResumeLastTask).intercept(chain -> {
+            final Object h = chain.getThisObject();
+            synchronized (resumedHandlers) {
+                resumedHandlers.put(h, Boolean.TRUE);
+            }
+            xp.log(Log.INFO, TAG, "DIAG resumeLastTask handler=" + id(h) + " by " + who());
             return chain.proceed();
         });
 
@@ -644,7 +656,11 @@ public final class RectFSpringAnimHook {
         /** Safety net: Pixel's state machine should have resumed the task by now. */
         private void resumeFallback() {
             try {
-                if (fRecentsController.get(handler) != null && !fAnimationCanceled.getBoolean(handler)) {
+                final boolean resumed;
+                synchronized (resumedHandlers) {
+                    resumed = resumedHandlers.containsKey(handler);
+                }
+                if (!resumed && fRecentsController.get(handler) != null && !fAnimationCanceled.getBoolean(handler)) {
                     xp.log(Log.WARN, TAG, "ENGINE " + pkg + ": gesture did not resume by itself, calling resumeLastTask()");
                     mResumeLastTask.invoke(handler);
                 } else {
