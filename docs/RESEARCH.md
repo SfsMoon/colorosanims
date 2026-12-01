@@ -644,3 +644,13 @@ Cause: Pixel's TaskViewSimulator rect at shift 0 is the full window, so the brea
 while the finger is down (`GestureState.getEndTarget() == null`), the TVS rect is mapped by gesture-start-rect →
 caught-rect, so the window shrinks with the finger from where it was caught; once an end target is chosen the raw rect
 is the target again (back to app → full window, overview → card).
+
+## v0.7.2 — caught window released home flies with the finger's fling
+
+0.7.1 log: the user's loop is tap icon (reverse, correct) → short swipe (~110 ms) → tap → … Each swipe caught the
+reversing window near full size with outward velocity (`w+2685`), the break spring barely moved in 110 ms and the
+close started from ~`[29,415][1190,2803]` with the break's lagging velocity — visually the open spring going back and
+forth, no ym9 flight. ColorOS inherits the break spring's velocity too (`nj2.g` inheritVelocity), but its break follows
+the raw gesture rect from the first frame; ours lags. Release to home now keeps the break **position** (no jump) and
+takes the **finger fling** for the close velocity, exactly like a normal swipe home (`RectSpringAnimator.start`
+velocity mapping). Close log line now prints `fling=` and the inherited state.

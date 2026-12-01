@@ -609,7 +609,20 @@ public final class RectFSpringAnimHook {
         final MotionState inherited = gesture
                 ? (handler != null && breakHook != null ? breakHook.claim(handler) : null)
                 : engine != null ? engine.takeOver(pkg, AnimEngine.Kind.CLOSE) : null;
-        if (inherited != null) {
+        if (inherited != null && gesture) {
+            // Caught window released to home: position continues from the break spring (no jump), but the
+            // close gets the finger's fling like any swipe home. The break spring lags behind a quick flick and
+            // still carries the open's outward velocity; inheriting that made the close start as if the window
+            // were still opening and the ym9 flight was barely visible.
+            final float vx = velocityPxPerMs == null ? 0f : velocityPxPerMs.x * 1000f;
+            final float vy = velocityPxPerMs == null ? 0f : velocityPxPerMs.y * 1000f;
+            final float pv = Math.max(0f, Math.min(6f, -vy / Math.max(1f, inherited.rect.height())));
+            inherited.vCenterX = vx;
+            inherited.vY = vy;
+            inherited.vWidth = pv * (target.width() - inherited.rect.width());
+            inherited.vRatio = 0f;
+            d.animator.startFrom(inherited, target, preset);
+        } else if (inherited != null) {
             d.animator.startFrom(inherited, target, preset);
         } else {
             final PointF v = velocityPxPerMs == null ? new PointF()
@@ -624,7 +637,7 @@ public final class RectFSpringAnimHook {
             engine.register(d);
         }
         xp.log(Log.DEBUG, TAG, "close " + preset + " " + pkg + " " + start.toShortString() + " -> "
-                + target.toShortString() + (inherited != null ? " (inherited)" : "") + (handler != null ? " (gesture " + id(handler) + ")" : ""));
+                + target.toShortString() + " fling=" + velocityPxPerMs + (inherited != null ? " (inherited " + inherited + ")" : "") + (handler != null ? " (gesture " + id(handler) + ")" : ""));
     }
 
     private static boolean isGestureCaller() {
