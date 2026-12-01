@@ -1,0 +1,41 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'io.github.colorosanims'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'io.github.colorosanims'
+        minSdk 34
+        targetSdk 36
+        versionCode 1
+        versionName '0.1.0'
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            // Test builds are signed with the debug key so they can be sideloaded right away.
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    packaging {
+        resources {
+            // keep our own META-INF/xposed/* entries
+            excludes += ['META-INF/*.version', 'META-INF/*.kotlin_module']
+        }
+    }
+}
+
+dependencies {
+    // Provided by the LSPosed framework at runtime.
+    compileOnly 'io.github.libxposed:api:102.0.0'
+}

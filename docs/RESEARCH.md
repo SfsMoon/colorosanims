@@ -254,3 +254,35 @@ Captured with `WM_SHELL_TRANSITIONS` protolog while doing fast open→home→ope
 
 **Conclusion:** all three interruption paths are launcher-side. SystemUI/WM Shell hooks are optional
 (edge cases, e.g. making `RecentsController.merge` accept TO_FRONT of the same task).
+
+## Swipe-home preset selection (phone)
+
+`AnimationType` field order == enum order (`c`=LAUNCH_FROM_HOME … `A`=SWIPE_TO_HOME, `E`=SWIPE_BREAK_LAUNCH).
+Provider for phones (`cq2`): open → `o7a`; capsule → `r7a`; SWIPE_BREAK_LAUNCH → `p7a`;
+other swipe types → `ym9.q` (or `n7a` when a `h().d()` flag is set); remote closes (`g()`) → `n7a`.
+Tablet/fold provider `qc5`: open → `p81.t`, swipe home → `pc5` / `pv3`.
+
+| preset | X | Y | W | aspect | radius | alpha | rotate | alpha delay |
+|---|---|---|---|---|---|---|---|---|
+| `ym9` swipe home | 200/0.82 | 200/0.80 | 200/0.82 | 200/0.82 | 400/1.0 | 1000/1.0 | 550/1.0 | 20 ms |
+| `p7a` break launch | 400/1.0 | 400/1.0 | 400/1.0 | 400/1.0 | 400/1.0 | 400/1.0 | 550/1.0 | – |
+| `pc5` (tablet) | 200/0.85 | 200/0.85 | 200/0.85 | 200/0.85 | 200/1.0 | 3000/1.0 | 550/1.0 | 110 ms |
+| `pv3` (tablet) | 250/0.86 | 250/0.86 | 250/0.86 | 250/0.86 | 250/1.0 | 3000/1.0 | 550/1.0 | 110 ms |
+| `p81` open (tablet) | 450/1.2 | 450/1.2 | 450/1.2 | 400/1.2 | 400/1.0 | 2000/1.0 | 550/1.0 | 0 |
+
+The preset start delay (`im4.c`) is applied to the **alpha** spring only (`nj2`: `k8a h0.h = f0`).
+Y tracking pivot (`nf8.getTrackingTopRatio`): icon top mapped from workspace top..hotseat bottom to 0..0.5
+(0 = track window top, 0.5 = track center).
+
+## Module v0.1.0 (stage 1)
+
+`module/` — LSPosed module, libxposed API 101+ (compileOnly 102), scope `com.google.android.apps.nexuslauncher`.
+
+- `physics/Spring` — closed-form damped spring (verified against numeric integration), ColorOS rest thresholds.
+- `physics/RectSpringAnimator` — 7-channel `CustomRectFSpringAnim` port, Choreographer-driven,
+  stiffness / durationScale².
+- `physics/SpringPreset` — `o7a`, `ym9`, `n7a`.
+- `hooks/RectFSpringAnimHook` — takes over `RectFSpringAnim.start/end/cancel/onTargetPositionChanged`;
+  Google springs are never created. Preset by caller: `QuickstepTransitionManager` → `n7a`, swipe handler → `ym9`.
+
+Build: `cd module && ./gradlew assembleRelease` (needs Android SDK platform 36).

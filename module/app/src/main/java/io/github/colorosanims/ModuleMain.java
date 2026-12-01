@@ -1,0 +1,32 @@
+package io.github.colorosanims;
+
+import android.util.Log;
+
+
+import io.github.colorosanims.hooks.RectFSpringAnimHook;
+import io.github.libxposed.api.XposedModule;
+
+/** LSPosed entry point (listed in {@code META-INF/xposed/java_init.list}). */
+public final class ModuleMain extends XposedModule {
+
+    static final String TAG = "ColorOSAnims";
+    static final String PIXEL_LAUNCHER = "com.google.android.apps.nexuslauncher";
+
+    private boolean launcherHooked;
+
+    @Override
+    public void onPackageReady(PackageReadyParam param) {
+        if (!PIXEL_LAUNCHER.equals(param.getPackageName()) || !param.isFirstPackage()) return;
+        if (launcherHooked) return;
+        launcherHooked = true;
+
+        log(Log.INFO, TAG, "Pixel Launcher ready, framework " + getFrameworkName() + " "
+                + getFrameworkVersion() + " (API " + getApiVersion() + ")");
+        final ClassLoader cl = param.getClassLoader();
+        try {
+            new RectFSpringAnimHook(this, cl).install();
+        } catch (Throwable t) {
+            log(Log.ERROR, TAG, "RectFSpringAnim hook failed", t);
+        }
+    }
+}
