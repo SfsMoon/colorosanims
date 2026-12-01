@@ -367,3 +367,25 @@ on a still-moving close is deferred up to 220 ms; the springs keep driving the l
 (`setCanRelease(false)` kept), so the launch performs a **live** handoff from the current rect and
 velocity. No takeover in time → Pixel's end() is applied. Handoff starts the open opaque
 (Pixel fades the closing window by its own progress curve, not by our alpha channel).
+
+## v0.5.0 — ColorOS gesture lifecycle for reverse-on-tap
+
+0.4.1 log: every tap during swipe-home produced `Pixel cancel()` and no open animation at all. Pixel path:
+`InputConsumerProxy` (gesture input consumer still active) → touch-down callback `AbsSwipeUpHandler.lambda$new$3`
+→ `endRunningWindowAnim(HOME)` → `RectFSpringAnim.cancel()`; the tap is then forwarded as an icon click →
+the system reports `onActivityRestartAttempt` → `AbsSwipeUpHandler.onActivityRestartAttempt` →
+`ActivityManagerWrapper.startActivityFromRecents(taskId, null)` — relaunch **without** a remote animation.
+Separately `finishCurrentTransitionToHome` finishes the recents transition ~220 ms after release.
+
+ColorOS (`hi7.setAnimation` → `OplusBubbleTextView/OplusFloatingIconView.prepareForRecentAnimReverse(ai7 touch, zh7 click)`,
+`IconSurfaceSession.setOnTouchListener/OnClickListener`): the flying icon surface consumes the tap itself,
+`zh7` → `tryReverseRecentAnim` → `LauncherAnimEngine.reverseAnimation(ReverseToOpenRequest(source=ICON_CLICK))`
+→ on success `GestureState.setEndTarget(LAST_TASK)`; the gesture is alive for the whole spring.
+
+Port:
+- `finishCurrentTransitionToHome` deferred while our close spring flies; invoked when it lands.
+- `InputConsumerProxy.onInputConsumerMotionEvent`: ACTION_DOWN inside the flying window or its target icon
+  (+24 dp) → reverse; the whole touch sequence is consumed (Pixel never cancels, never clicks).
+- `RectSpringAnimator.reverse()` → `o7a`, velocity kept; on landing `resumeLastTask()` (finish toHome=false),
+  listeners via cancel path.
+- Logs: `ENGINE gesture … finish-to-home deferred`, `ENGINE REVERSE-TO-OPEN … from … -> …`, `… done (LAST_TASK)`.

@@ -52,6 +52,8 @@ public final class RectSpringAnimator implements Choreographer.FrameCallback {
     private final Listener listener;
     private SpringPreset preset;
     private float trackRatio = 0.5f;
+    /** Width that maps to progress 1 — the original target, unchanged by reverse(). */
+    private float progressEndWidth;
 
     private Choreographer choreographer;
     private long lastFrameNanos;
@@ -95,6 +97,7 @@ public final class RectSpringAnimator implements Choreographer.FrameCallback {
         startRect.set(s.rect);
         targetRect.set(to);
         currentRect.set(s.rect);
+        progressEndWidth = to.width();
 
         final float scale = durationScale();
         apply(centerX, preset.centerX, scale);
@@ -138,6 +141,35 @@ public final class RectSpringAnimator implements Choreographer.FrameCallback {
         out.trackRatio = trackRatio;
         out.alpha = Math.max(0f, Math.min(1f, alpha.getValue()));
         out.iconness = Math.max(0f, Math.min(1f, radius.getValue()));
+    }
+
+    /**
+     * ColorOS reverse-to-open: keep every channel's current value <b>and velocity</b>, switch to the
+     * given preset and send the rect to {@code to} (the full window). Corner radius goes back to the
+     * window radius and alpha back to opaque. Progress keeps its original scale, so Pixel's
+     * progress-driven workspace / radius / alpha run backwards with it.
+     */
+    public void reverse(RectF to, SpringPreset newPreset) {
+        preset = newPreset;
+        final float scale = durationScale();
+        apply(centerX, newPreset.centerX, scale);
+        apply(y, newPreset.y, scale);
+        apply(width, newPreset.width, scale);
+        apply(ratio, newPreset.ratio, scale);
+        apply(radius, newPreset.radius, scale);
+        apply(alpha, newPreset.alpha, scale);
+        apply(rotate, newPreset.rotate, scale);
+        targetRect.set(to);
+        centerX.retarget(to.centerX());
+        y.retarget(trackedY(to));
+        width.retarget(to.width());
+        ratio.retarget(aspect(to));
+        radius.retarget(0f);
+        alpha.retarget(1f);
+        if (running && choreographer != null) {
+            choreographer.removeFrameCallback(this);
+            choreographer.postFrameCallback(this);
+        }
     }
 
     /** New target for the position channels, velocity preserved (ColorOS {@code onTargetPositionChanged}). */
@@ -204,7 +236,7 @@ public final class RectSpringAnimator implements Choreographer.FrameCallback {
      * (ColorOS bounce); never below 0.
      */
     public float progress() {
-        final float span = startRect.width() - targetRect.width();
+        final float span = startRect.width() - progressEndWidth;
         if (Math.abs(span) < 0.5f) return width.isRunning() ? 0f : 1f;
         return Math.max(0f, (startRect.width() - width.getValue()) / span);
     }
