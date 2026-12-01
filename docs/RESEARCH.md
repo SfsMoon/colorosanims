@@ -172,3 +172,44 @@ ColorOS: **7 channels** (X, Y, W, aspect, radius, alpha, rotate) with per-channe
 pipeline (FloatingIconView, leash transforms) keeps working. Then: radius/alpha from our channels,
 then the launch path in `QuickstepTransitionManager` (Pixel uses duration+interpolator there,
 ColorOS uses the open spring preset).
+
+## Interruption / reverse-to-open — how ColorOS does it
+
+**Decision:** Google's launch/close pipeline is replaced entirely, not re-tuned. Mixing Pixel springs with
+ColorOS numbers was tried before and feels wrong; and stock Pixel Launcher can't intercept a running
+transition, so fast open→close→open tears.
+
+Findings:
+- ColorOS `android.window.IRemoteTransition` = AOSP (`startAnimation`=1, `mergeAnimation`=2,
+  `takeOverAnimation`=3, `onTransitionConsumed`=4) **+ Oplus-only `onTransitionAbort`=5**.
+  Extra Oplus AIDL: `IRemoteTransitionInputCallback.notifyInterceptKeyEvent`, `IOplusTaskOrganizer`.
+- Reverse-to-open (R2O) rides on the **standard `mergeAnimation`**: launcher's remote (`za9`) forwards
+  merge requests to `MergeAnimDelegate` (`gi6.b`), which takes the incoming open transition for the
+  task whose close is still animating, keeps the existing leash, and calls
+  `LauncherAnimEngine.reverseAnimation(ReverseToOpenRequest(taskId, iconRect, …))` → the running
+  `CustomRectFSpringAnim` is re-targeted from icon back to fullscreen, preserving velocity.
+  The merged transition's finish callback is replaced (`"R2O finish replaced for merge"`).
+- Swipe during launch = `SWIPE_BREAK_LAUNCH` (`SwipeBreakLaunchAnimCreator`): the running open spring
+  is broken and its state (`y2c` break param: current rect, velocity) handed to the swipe handler.
+- Pixel Launcher ignores `mergeAnimation` → Shell queues the new transition until the old finishes.
+
+## Module architecture (plan)
+
+OplusLauncher's dex cannot be loaded into Pixel Launcher (same `com.android.launcher3.*` package
+names, different classes; hard deps on oplus framework). So: **our own reimplementation of the
+ColorOS engine** inside the module, wired into Pixel Launcher entry points:
+
+```
+engine/   AnimEngine (registry, state machine, reverse/break), AnimationType, requests
+physics/  MultiChannelRectSpring (7 channels, delays, presets o7a/n7a/…), closed-form spring
+render/   window leash transforms (crop/scale/radius/alpha), icon layer above window
+remote/   our IRemoteTransition: startAnimation + mergeAnimation (R2O, break-launch) + consumed
+hooks/    Pixel Launcher entry points:
+          - QuickstepTransitionManager: launch-from-icon/widget + remote close → our remote/engine
+          - AbsSwipeUpHandler / LauncherSwipeHandlerV2: swipe-home window anim → engine
+          - break-launch: swipe during open hands running spring state to the gesture
+```
+
+Open question to verify on device: does Pixel's WM Shell actually offer `mergeAnimation` to the
+launcher remote for (a) open-while-closing and (b) recents-while-opening? → Shell transition protolog.
+If not, also hook WM Shell `Transitions` / `RemoteTransitionHandler` in SystemUI (LSPosed can).
