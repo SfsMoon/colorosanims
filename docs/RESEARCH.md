@@ -389,3 +389,22 @@ Port:
 - `RectSpringAnimator.reverse()` → `o7a`, velocity kept; on landing `resumeLastTask()` (finish toHome=false),
   listeners via cancel path.
 - Logs: `ENGINE gesture … finish-to-home deferred`, `ENGINE REVERSE-TO-OPEN … from … -> …`, `… done (LAST_TASK)`.
+
+## v0.5.1 — reverse exactly like ColorOS (click-driven, LAST_TASK through the state machine)
+
+0.5.0 log: reverse + `done (LAST_TASK)` worked, but Pixel kept calling `end()` during the reverse and a
+second launch "from icon" played right after it (the icon click still reached the launcher and its
+launch was queued behind the gesture). 0.5.0 also finished the gesture by hand (direct `resumeLastTask`,
+listeners via cancel) while Pixel's state machine still believed the target was HOME.
+
+ColorOS (checked in code):
+- touch-down on the armed icon → `ai7.accept` → only `GestureState(we7).o0 = true` ("Down touch for recent anim reverse");
+- the **click** → `OplusItemClickHandler` → `OplusBubbleTextView.clickForRecentAnimReverse()` → `zh7.a()` →
+  reverse; click consumed;
+- success `fi7` → `z74.j(LAST_TASK, false)` = `GestureState.setEndTarget(LAST_TASK, false)`; the gesture then ends
+  through the normal path (`onSettledOnEndTarget` → LAST_TASK → `STATE_RESUME_LAST_TASK`). Pixel has the same path.
+
+Port: DOWN on window/icon arms (`downForReverse`) and Pixel's `endRunningWindowAnim` is skipped while armed or
+reversing; `ItemClickHandler.startAppShortcutOrInfoActivity` → `onIconClick(pkg)` reverses and consumes;
+`setEndTarget(LAST_TASK, false)`; spring lands → listeners' normal `onAnimationEnd` → Pixel resumes the task.
+Fallback after 400 ms: `resumeLastTask()` if the recents controller is still alive (logged as WARN).

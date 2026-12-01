@@ -45,10 +45,13 @@ import io.github.libxposed.api.XposedModule;
  * animation. We restore the ColorOS behaviour:</p>
  * <ul>
  *   <li>{@code finishCurrentTransitionToHome} is deferred until our close spring lands;</li>
- *   <li>a touch-down on the flying window or its target icon is consumed in
- *       {@code InputConsumerProxy.onInputConsumerMotionEvent} (whole touch sequence);</li>
- *   <li>the spring reverses to the full window with the open preset, keeping its velocity, and the
- *       gesture finishes with {@code resumeLastTask()} (recents finish {@code toHome=false}).</li>
+ *   <li>a touch-down on the flying window / target icon only arms the reverse (ColorOS {@code ai7}):
+ *       Pixel's touch-down {@code endRunningWindowAnim} is skipped, the touch still reaches the launcher;</li>
+ *   <li>the icon click is consumed in {@link IconClickHook} (ColorOS {@code OplusItemClickHandler →
+ *       clickForRecentAnimReverse}) and reverses the spring to the full window with the open preset,
+ *       keeping its velocity;</li>
+ *   <li>the gesture end target becomes {@code LAST_TASK} (ColorOS {@code fi7}) and the gesture finishes
+ *       through Pixel's own state machine when the spring lands.</li>
  * </ul>
  *
  * <p><b>Engine.</b> Every close registers in {@link AnimEngine} so a launch of the same app can take it
@@ -76,15 +79,14 @@ public final class RectFSpringAnimHook {
     private final Map<Object, Object> animHandlers = Collections.synchronizedMap(new WeakHashMap<>());
     /** RectFSpringAnim → closing package (remote close). */
     private final Map<Object, String> animPackages = Collections.synchronizedMap(new WeakHashMap<>());
-    /** InputConsumerProxy → touch sequence being consumed by a reverse. */
-    private final Map<Object, Boolean> consumingTouch = Collections.synchronizedMap(new WeakHashMap<>());
 
     private Field fStartRect, fTargetRect, fCurrentRect, fOnUpdateListeners, fAnimatorListeners, fAnimsStarted;
     private Method mSetCanRelease, mListenerOnUpdate, mListenerOnCancel;
 
     // AbsSwipeUpHandler
     private Field fGestureState, fRecentsController, fAnimationCanceled, fHandlerContext, fInputProxy;
-    private Method mGetRunningTask, mResumeLastTask, mFinishToHome;
+    private Method mGetRunningTask, mResumeLastTask, mFinishToHome, mSetEndTarget;
+    private Object lastTaskTarget;
 
     public RectFSpringAnimHook(XposedModule xp, ClassLoader cl) {
         this.xp = xp;
@@ -182,6 +184,12 @@ public final class RectFSpringAnimHook {
         mGetRunningTask = Reflect.method(fGestureState.getType(), "getRunningTask");
         mResumeLastTask = Reflect.method(handler, "resumeLastTask");
         mFinishToHome = Reflect.method(handler, "finishCurrentTransitionToHome");
+        final Class<?> endTargetCls = cl.loadClass("com.android.quickstep.GestureState$GestureEndTarget");
+        mSetEndTarget = Reflect.method(fGestureState.getType(), "setEndTarget", endTargetCls, boolean.class);
+        for (Object c : endTargetCls.getEnumConstants()) {
+            if ("LAST_TASK".equals(((Enum<?>) c).name())) lastTaskTarget = c;
+        }
+        if (lastTaskTarget == null) throw new IllegalStateException("GestureEndTarget.LAST_TASK missing");
 
         // which handler created which window animation
         xp.hook(Reflect.methodByArity(handler, "createWindowAnimationToHome", 2)).intercept(chain -> {
@@ -209,34 +217,66 @@ public final class RectFSpringAnimHook {
             return chain.proceed();
         });
 
-        // (2) a tap on the flying window / icon reverses it (consumed before Pixel cancels or clicks)
+        // (2) ColorOS ai7: a touch-down on the flying window / target icon only marks the gesture,
+        //     so Pixel's touch-down callback must not cancel the window animation. The touch itself
+        //     still reaches the launcher; the click decides (see onIconClick).
         final Class<?> proxy = cl.loadClass(INPUT_PROXY);
         final Method onMotion = Reflect.method(proxy, "onInputConsumerMotionEvent", MotionEvent.class);
         xp.hook(onMotion).intercept(chain -> {
-            final Object p = chain.getThisObject();
             final MotionEvent ev = (MotionEvent) chain.getArg(0);
-            final int action = ev.getActionMasked();
-            if (Boolean.TRUE.equals(consumingTouch.get(p))) {
-                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) consumingTouch.remove(p);
-                return true;
-            }
-            if (action == MotionEvent.ACTION_DOWN) {
-                final Driver d = driverForProxy(p);
-                if (d != null && d.reversing) {
-                    consumingTouch.put(p, true);
-                    return true;
-                }
-                if (d != null && d.hit(ev.getRawX(), ev.getRawY()) && d.tryReverse()) {
-                    consumingTouch.put(p, true);
-                    return true;
+            if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                final Driver d = driverForProxy(chain.getThisObject());
+                if (d != null && !d.ended) {
+                    d.downForReverse = d.reversing || (d.animator.isRunning() && d.hit(ev.getRawX(), ev.getRawY()));
+                    if (d.downForReverse) xp.log(Log.INFO, TAG, "ENGINE down touch for reverse " + d.pkg);
                 }
             }
             return chain.proceed();
         });
         for (Method m : proxy.getDeclaredMethods()) {
-            if (m.getName().equals("onInputConsumerEvent")) xp.deoptimize(m);
+            if (m.getName().equals("onInputConsumerEvent") || m.getName().equals("initInputConsumerIfNeeded")) {
+                xp.deoptimize(m);
+            }
+        }
+        final Method endRunning = Reflect.method(handler, "endRunningWindowAnim", boolean.class);
+        xp.hook(endRunning).intercept(chain -> {
+            final Driver d = driverFor(chain.getThisObject());
+            if (d != null && (d.reversing || d.downForReverse)) {
+                xp.log(Log.INFO, TAG, "ENGINE keep window anim (" + (d.reversing ? "reversing" : "down for reverse") + ")");
+                return null;
+            }
+            return chain.proceed();
+        });
+        for (Method m : handler.getDeclaredMethods()) {
+            final String n = m.getName();
+            if (n.startsWith("lambda$new$") || n.equals("invalidateHandler") || n.equals("onActivityRestartAttempt")) {
+                xp.deoptimize(m);
+            }
         }
         xp.log(Log.INFO, TAG, "gesture lifecycle hooked (reverse-on-tap on)");
+    }
+
+    /**
+     * ColorOS {@code OplusItemClickHandler} → {@code clickForRecentAnimReverse()}: a click on the icon of
+     * the app whose window is flying home reverses that animation instead of starting the activity.
+     *
+     * @return {@code true} if the click was consumed.
+     */
+    public boolean onIconClick(String pkg) {
+        if (pkg == null) return false;
+        final List<Driver> all;
+        synchronized (drivers) {
+            all = new ArrayList<>(drivers.values());
+        }
+        for (Driver d : all) {
+            if (d.handler == null || d.ended || !pkg.equals(d.pkg)) continue;
+            if (d.reversing) {
+                xp.log(Log.INFO, TAG, "ENGINE icon click " + pkg + " consumed (already reversing)");
+                return true;
+            }
+            if (d.animator.isRunning() && d.tryReverse()) return true;
+        }
+        return false;
     }
 
     // ------------------------------------------------------------------------------------ helpers
@@ -362,6 +402,7 @@ public final class RectFSpringAnimHook {
         private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
         boolean reversing;
+        boolean downForReverse;
         boolean homeFinishDeferred;
         boolean ended;
         private boolean takenOver;
@@ -400,6 +441,9 @@ public final class RectFSpringAnimHook {
                 pendingPixelEnd = false;
                 final RectF full = fullWindowRect((Context) fHandlerContext.get(handler));
                 reversing = true;
+                // ColorOS fi7: GestureState.setEndTarget(LAST_TASK, false) — the gesture then finishes
+                // through its own state machine (onSettledOnEndTarget → STATE_RESUME_LAST_TASK).
+                mSetEndTarget.invoke(fGestureState.get(handler), lastTaskTarget, false);
                 xp.log(Log.INFO, TAG, "ENGINE REVERSE-TO-OPEN " + pkg + " from "
                         + animator.getCurrentRect().toShortString() + " -> " + full.toShortString());
                 animator.reverse(full, SpringPreset.OPEN);
@@ -494,10 +538,6 @@ public final class RectFSpringAnimHook {
             final AnimEngine engine = AnimEngine.get();
             if (engine != null && !takenOver) engine.unregister(this, last, interruptedExternally);
 
-            if (reversing) {
-                completeReverse();
-                return;
-            }
             release();
             for (Object l : listeners(fAnimatorListeners, anim)) {
                 try {
@@ -505,6 +545,11 @@ public final class RectFSpringAnimHook {
                 } catch (Throwable t) {
                     xp.log(Log.WARN, TAG, "onAnimationEnd threw", t);
                 }
+            }
+            if (reversing) {
+                xp.log(Log.INFO, TAG, "ENGINE REVERSE-TO-OPEN " + pkg + " landed, gesture ends as LAST_TASK");
+                mainHandler.postDelayed(this::resumeFallback, 400);
+                return;
             }
             if (homeFinishDeferred && handler != null) {
                 xp.log(Log.INFO, TAG, "ENGINE gesture " + pkg + ": spring landed, finishing to home");
@@ -516,25 +561,18 @@ public final class RectFSpringAnimHook {
             }
         }
 
-        /** Window is back at full size: return to the app (recents finish toHome=false), cancel-path cleanup. */
-        private void completeReverse() {
+        /** Safety net: Pixel's state machine should have resumed the task by now. */
+        private void resumeFallback() {
             try {
-                mResumeLastTask.invoke(handler);
-            } catch (Throwable t) {
-                xp.log(Log.ERROR, TAG, "resumeLastTask failed", t);
-            }
-            for (Object l : listeners(fOnUpdateListeners, anim)) invokeQuietly(mListenerOnCancel, l);
-            release();
-            for (Object l : listeners(fAnimatorListeners, anim)) {
-                try {
-                    final Animator.AnimatorListener al = (Animator.AnimatorListener) l;
-                    al.onAnimationCancel(null);
-                    al.onAnimationEnd(null);
-                } catch (Throwable t) {
-                    xp.log(Log.WARN, TAG, "listener cancel/end threw", t);
+                if (fRecentsController.get(handler) != null && !fAnimationCanceled.getBoolean(handler)) {
+                    xp.log(Log.WARN, TAG, "ENGINE " + pkg + ": gesture did not resume by itself, calling resumeLastTask()");
+                    mResumeLastTask.invoke(handler);
+                } else {
+                    xp.log(Log.INFO, TAG, "ENGINE REVERSE-TO-OPEN " + pkg + " done (LAST_TASK)");
                 }
+            } catch (Throwable t) {
+                xp.log(Log.ERROR, TAG, "resume fallback failed", t);
             }
-            xp.log(Log.INFO, TAG, "ENGINE REVERSE-TO-OPEN " + pkg + " done (LAST_TASK)");
         }
 
         private void release() {

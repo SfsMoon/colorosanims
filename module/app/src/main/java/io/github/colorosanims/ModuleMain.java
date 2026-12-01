@@ -5,6 +5,7 @@ import android.util.Log;
 
 import io.github.colorosanims.engine.AnimEngine;
 import io.github.colorosanims.hooks.AppLaunchHook;
+import io.github.colorosanims.hooks.IconClickHook;
 import io.github.colorosanims.hooks.RectFSpringAnimHook;
 import io.github.libxposed.api.XposedModule;
 
@@ -27,7 +28,13 @@ public final class ModuleMain extends XposedModule {
         final ClassLoader cl = param.getClassLoader();
         AnimEngine.init(this);
         try {
-            new RectFSpringAnimHook(this, cl).install();
+            final RectFSpringAnimHook springs = new RectFSpringAnimHook(this, cl);
+            springs.install();
+            try {
+                new IconClickHook(this, cl, springs).install();
+            } catch (Throwable t) {
+                log(Log.ERROR, TAG, "Icon click hook failed", t);
+            }
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "RectFSpringAnim hook failed", t);
         }
