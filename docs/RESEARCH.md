@@ -353,3 +353,17 @@ Package sources: swipe = `GestureState.getRunningTask().getPackageName()`; remot
 `RemoteAnimationTarget(mode=CLOSING).taskInfo` captured in `QTM.createWallpaperOpenAnimations` and tagged
 on the `RectFSpringAnim` constructor; launch = `$7.val$v.getTag().getTargetPackage()`.
 All engine events log as `ENGINE …` (register / unregister / HANDOFF live|recent / no handoff / ended by Pixel).
+
+## v0.4.1 — keep the close alive until it is taken over
+
+Device log of 0.4.0: every handoff was `recent` (107–145 ms old) and preceded by
+`close … ended by Pixel via end()`. Source: `AbsSwipeUpHandler.invalidateHandler()` →
+`endRunningWindowAnim(false)` → `RectFSpringAnim.end()` as soon as the launcher pauses on the icon tap
+(also `onActivityRestartAttempt` → `cancel()`). Honouring `end()` snapped the window into the icon and
+released the leash ~110 ms before the launch started from the stale snapshot → visible jump + gap.
+
+Fix (ColorOS behaviour: a close lives until whatever replaces it takes it over): Pixel's end()/cancel()
+on a still-moving close is deferred up to 220 ms; the springs keep driving the leash
+(`setCanRelease(false)` kept), so the launch performs a **live** handoff from the current rect and
+velocity. No takeover in time → Pixel's end() is applied. Handoff starts the open opaque
+(Pixel fades the closing window by its own progress curve, not by our alpha channel).

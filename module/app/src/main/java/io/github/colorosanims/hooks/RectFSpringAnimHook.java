@@ -3,6 +3,8 @@ package io.github.colorosanims.hooks;
 import android.animation.Animator;
 import android.graphics.PointF;
 import android.graphics.RectF;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
 import java.lang.reflect.Constructor;
@@ -41,6 +43,8 @@ public final class RectFSpringAnimHook {
 
     /** Package of the app being closed by the remote-close path, set while Pixel builds that animation. */
     private static final ThreadLocal<String> REMOTE_CLOSE_PKG = new ThreadLocal<>();
+    /** How long a close Pixel wants dead stays on screen waiting for a launch to take it over. */
+    private static final long TAKEOVER_WINDOW_MS = 220;
 
     private final XposedModule xp;
     private final ClassLoader cl;
@@ -89,17 +93,14 @@ public final class RectFSpringAnimHook {
         xp.hook(Reflect.method(anim, "end")).intercept(chain -> {
             final Driver d = drivers.get(chain.getThisObject());
             if (d == null) return chain.proceed();
-            d.endExternally("end()");
+            d.pixelWantsEnd("end()", false);
             return null;
         });
 
         xp.hook(Reflect.method(anim, "cancel")).intercept(chain -> {
             final Driver d = drivers.get(chain.getThisObject());
             if (d == null) return chain.proceed();
-            if (d.animator.isRunning()) {
-                for (Object l : listeners(fOnUpdateListeners, d.anim)) invokeQuietly(mListenerOnCancel, l);
-            }
-            d.endExternally("cancel()");
+            d.pixelWantsEnd("cancel()", true);
             return null;
         });
 
@@ -193,8 +194,6 @@ public final class RectFSpringAnimHook {
         // (A swipe starts from where the finger left the window, so it never inherits.)
         final AnimEngine engine = AnimEngine.get();
         final MotionState inherited = !gesture && engine != null ? engine.takeOver(pkg, AnimEngine.Kind.CLOSE) : null;
-        if (engine != null) engine.register(d);
-
         if (inherited != null) {
             d.animator.startFrom(inherited, target, preset);
         } else {
@@ -203,6 +202,7 @@ public final class RectFSpringAnimHook {
             d.animator.setTrackRatio(Tracking.ratioFor(target));
             d.animator.start(start, target, v, preset);
         }
+        if (engine != null) engine.register(d);
         xp.log(Log.DEBUG, TAG, "close " + preset + " " + pkg + " " + start.toShortString() + " -> "
                 + target.toShortString() + (inherited != null ? " (inherited)" : ""));
     }
@@ -245,8 +245,11 @@ public final class RectFSpringAnimHook {
         final RectSpringAnimator animator = new RectSpringAnimator(this);
         final RectF pixelCurrentRect;
         private final MotionState last = new MotionState();
+        private final Handler mainHandler = new Handler(Looper.getMainLooper());
         private boolean takenOver;
         private boolean interruptedExternally;
+        private boolean pendingPixelEnd;
+        private boolean pendingCancel;
         private boolean ended;
 
         Driver(Object anim, RectF targetRef, String pkg) throws IllegalAccessException {
@@ -269,6 +272,7 @@ public final class RectFSpringAnimHook {
         @Override
         public void interrupt() {
             takenOver = true;
+            mainHandler.removeCallbacks(deferredEnd);
             animator.stop();
         }
 
@@ -278,15 +282,43 @@ public final class RectFSpringAnimHook {
         }
 
         /** Pixel ended/cancelled us before the springs settled. */
+        /** Ends now: snaps to the target (Pixel's end() contract). */
         void endExternally(String why) {
             if (ended) return;
+            mainHandler.removeCallbacks(deferredEnd);
             if (animator.isRunning()) {
                 animator.snapshot(last);
                 interruptedExternally = true;
-                xp.log(Log.INFO, TAG, "ENGINE close " + pkg + " ended by Pixel via " + why);
+                xp.log(Log.INFO, TAG, "ENGINE close " + pkg + " ended via " + why);
+            }
+            if (pendingCancel) {
+                for (Object l : listeners(fOnUpdateListeners, anim)) invokeQuietly(mListenerOnCancel, l);
             }
             animator.end();
         }
+
+        /**
+         * Pixel invalidates the gesture as soon as the launcher pauses (e.g. the user tapped an icon),
+         * and ends the window animation with it. ColorOS keeps a close alive until whatever replaces it
+         * takes it over, so we do the same: keep flying (and keep the leash) for a short window, and
+         * only honour Pixel's end() if nothing took us over by then.
+         */
+        void pixelWantsEnd(String why, boolean cancel) {
+            if (ended) return;
+            if (!animator.isRunning()) {
+                pendingCancel = cancel;
+                endExternally(why);
+                return;
+            }
+            if (pendingPixelEnd) return;
+            pendingPixelEnd = true;
+            pendingCancel = cancel;
+            xp.log(Log.INFO, TAG, "ENGINE close " + pkg + ": Pixel " + why + " — kept alive "
+                    + TAKEOVER_WINDOW_MS + "ms for takeover");
+            mainHandler.postDelayed(deferredEnd, TAKEOVER_WINDOW_MS);
+        }
+
+        private final Runnable deferredEnd = () -> endExternally("deferred Pixel end (no takeover)");
 
         // ---- RectSpringAnimator.Listener
 
@@ -302,6 +334,7 @@ public final class RectFSpringAnimHook {
         public void onEnd(RectSpringAnimator a, boolean natural) {
             if (ended) return;
             ended = true;
+            mainHandler.removeCallbacks(deferredEnd);
             drivers.remove(anim);
             final AnimEngine engine = AnimEngine.get();
             if (engine != null && !takenOver) {

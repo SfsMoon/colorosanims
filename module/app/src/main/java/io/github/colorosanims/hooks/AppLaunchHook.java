@@ -162,6 +162,9 @@ public final class AppLaunchHook {
         final MotionState inherited = engine != null ? engine.takeOver(s.pkg, AnimEngine.Kind.OPEN) : null;
         final RectF windowF = new RectF(window);
         if (inherited != null) {
+            // The closing window is fully visible on screen (Pixel fades it by its own progress curve,
+            // not by our alpha channel), so the open starts opaque: no icon flash at the handoff.
+            inherited.alpha = 1f;
             s.model = new RectSpringModel(inherited, windowF, SpringPreset.OPEN, 1f);
             s.startIconness = inherited.iconness;
             s.radiusStartScreen = s.radiusEndScreen + (iconRadius - s.radiusEndScreen) * inherited.iconness;
