@@ -15,7 +15,6 @@ import io.github.libxposed.api.XposedModule;
  * <ul>
  *   <li>{@code AbsSwipeUpHandler.getRecentsViewDispatcher}: horizontal finger motion no longer reaches
  *       the RecentsView (no strip scroll during the gesture);</li>
- *   <li>{@code AbsSwipeUpHandler.linkRecentsViewScroll}: the app window is not tied to the strip scroll;</li>
  *   <li>{@code AbsSwipeUpHandler.calculateEndTarget*}: a {@code NEW_TASK} result becomes {@code LAST_TASK}.</li>
  * </ul>
  */
@@ -37,7 +36,9 @@ public final class QuickSwitchHook {
         final Consumer<Object> noOp = e -> { };
 
         xp.hook(Reflect.methodByArity(handler, "getRecentsViewDispatcher", 1)).intercept(chain -> noOp);
-        xp.hook(Reflect.method(handler, "linkRecentsViewScroll")).intercept(chain -> null);
+        // NOT hooked: linkRecentsViewScroll(). Besides tying the window to the strip scroll it installs the
+        // SurfaceTransactionApplier that applies window transforms in sync with the frame; skipping it made the
+        // window scale step like 60 fps. With no strip scroll (dispatcher above) the link has nothing to follow.
 
         final Class<?> endTarget = cl.loadClass("com.android.quickstep.GestureState$GestureEndTarget");
         Object newTask = null, lastTask = null;

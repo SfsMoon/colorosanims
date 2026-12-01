@@ -610,3 +610,10 @@ while the content springs run, `…_DEFAULT` after.
 
 Next (ColorOS bridge, `gesture/c.applyScrollAndTransform`): when a new gesture starts while a close/reverse spring is
 running (`isRectFSpringAnimRunning`), seed the new gesture's TaskViewSimulator from the spring's current rect + shift.
+
+## v0.6.6 — restore linkRecentsViewScroll (frame-synced window transforms)
+
+User: after disabling quick switch the window scale steps like 60 fps on fast open/close. `AbsSwipeUpHandler.linkRecentsViewScroll`
+also installs a `SurfaceTransactionApplier` on the remote target handles (window transforms applied in sync with the
+RecentsView frame) — skipping it dropped that sync. Quick switch stays off through the no-op `getRecentsViewDispatcher`
+(no strip scroll → nothing to follow) and the NEW_TASK → LAST_TASK end-target mapping.
