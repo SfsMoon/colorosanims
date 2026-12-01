@@ -242,6 +242,11 @@ public final class RectFSpringAnimHook {
         // Track the real resume (Pixel's own state machine) so the safety net never double-finishes.
         xp.hook(mResumeLastTask).intercept(chain -> {
             final Object h = chain.getThisObject();
+            if (retired.containsKey(h)) {
+                // The old gesture of a parallel launch landed its window; the recents animation is the new gesture's.
+                xp.log(Log.INFO, TAG, "ENGINE resumeLastTask skipped: handler " + id(h) + " handed its recents animation on");
+                return null;
+            }
             synchronized (resumedHandlers) {
                 resumedHandlers.put(h, Boolean.TRUE);
             }
@@ -638,10 +643,16 @@ public final class RectFSpringAnimHook {
             if (targets == null) return;
             final int mode = Reflect.field(targets.getClass(), "targetMode").getInt(targets);
             Reflect.field(target.getClass(), "mode").setInt(target, mode);
+            // The continuing gesture owns B only: the closing app(s) of the old gesture stay with the old gesture's own
+            // window animation (two animations on one leash otherwise). Non-app-mode targets (home/recents) are kept.
             final Object[] apps = (Object[]) Reflect.field(targets.getClass(), "unfilteredApps").get(targets);
-            final Object[] grown = (Object[]) java.lang.reflect.Array.newInstance(apps.getClass().getComponentType(), apps.length + 1);
-            System.arraycopy(apps, 0, grown, 0, apps.length);
-            grown[apps.length] = target;
+            final java.util.List<Object> kept = new java.util.ArrayList<>();
+            for (Object a : apps) {
+                if (a != target && Reflect.field(a.getClass(), "mode").getInt(a) != mode) kept.add(a);
+            }
+            kept.add(target);
+            final Object[] grown = (Object[]) java.lang.reflect.Array.newInstance(apps.getClass().getComponentType(), kept.size());
+            for (int i = 0; i < kept.size(); i++) grown[i] = kept.get(i);
             final Object wallpapers = Reflect.field(targets.getClass(), "wallpapers").get(targets);
             final Object nonApps = Reflect.field(targets.getClass(), "nonApps").get(targets);
             final Object insets = Reflect.field(targets.getClass(), "homeContentInsets").get(targets);
@@ -656,7 +667,7 @@ public final class RectFSpringAnimHook {
             final Field checks = Reflect.field(targets.getClass(), "mReleaseChecks");
             checks.set(merged, checks.get(targets));
             fTargets.set(tam, merged);
-            xp.log(Log.INFO, TAG, "ENGINE parallel launch: appeared app joins the recents targets for the new gesture");
+            xp.log(Log.INFO, TAG, "ENGINE parallel launch: the new gesture's recents targets are the appeared app only");
         } catch (Throwable t) {
             xp.log(Log.ERROR, TAG, "parallel launch: target merge failed", t);
         }

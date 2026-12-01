@@ -753,3 +753,14 @@ User: no crutches (0.8.2 finished the recents animation early and buffered the s
   `finishCurrentTransitionToHome` stays held for good (the animation belongs to the new gesture);
 - the new gesture's `onRecentsAnimationStart` takes B's parallel spring through the engine (SWIPE_BREAK).
 Removed 0.8.2's early finish + touch replay.
+
+## v0.8.4 — continuing gesture owns only the appeared app
+
+0.8.3 log: retarget → merge → SWIPE-BREAK chain worked, but the merged targets held A and B, so Pixel built two remote
+target handles: during the drag the new TaskViewSimulator also transformed A (already flying on its own spring) and on
+release `createWindowAnimationToHome` made two RectFSpringAnims (B inherited, plus `CLOSE null` for A) — two drivers on
+A's leash. Also A's retired handler reached `onSettledOnEndTarget(LAST_TASK)` → `resumeLastTask` on the shared
+controller. Now the continuing gesture's targets are the non-app-mode targets (home/recents) + B only; A stays with its
+old gesture's window animation. `resumeLastTask` is skipped for retired handlers.
+Seen separately (not parallel): swipe during a normal launch, recents #1539 merged into the QuickstepLaunch remote then
+ended 17 ms later by a `TaskFragmentComponent` CLOSE merge → handler invalidated. Pixel/Shell side, left for later.
