@@ -140,3 +140,35 @@ static scope `nexuslauncher`, `systemui`, `wallpaper`) + **DexKit** for obfuscat
 It hooks Launcher3 classes by their real names (`com.android.launcher3.QuickstepTransitionManager`,
 `Launcher`, `LauncherState`, `anim.PendingAnimation`, `DeviceProfile`, …) → those core names are
 kept un-obfuscated in Pixel Launcher. Our module should follow the same stack (libxposed + DexKit).
+
+## Pixel Launcher (target) — decompiled
+
+APK: `NexusLauncher.apk` from the device, 18 852 824 bytes, md5 `0846748b12b6dfddf8e9f840e8ccfa2e`.
+`classes.dex` is **DEX v041 (container format)** — needs jadx ≥ 1.5.5 (1.5.1 fails on checksum).
+
+Key Launcher3/Quickstep classes keep their real names:
+
+| Class | Lines | Role |
+|---|---|---|
+| `com.android.launcher3.QuickstepTransitionManager` | 2358 | app launch from icon/widget, remote close |
+| `com.android.launcher3.LauncherAnimationRunner` | 133 | remote animation runner glue |
+| `com.android.quickstep.AbsSwipeUpHandler` | 3085 | gesture nav swipe-up state machine |
+| `com.android.quickstep.LauncherSwipeHandlerV2` | 361 | swipe-to-home target (icon/widget) |
+| `com.android.quickstep.SwipeUpAnimationLogic` | 571 | window rect animation on swipe home |
+| `com.android.quickstep.util.RectFSpringAnim` | 396 | window → icon spring |
+| `com.android.launcher3.views.FloatingIconView` | 530 | icon floating above window |
+| `com.android.quickstep.RemoteTargetGluer` / `util.TransformParams` / `util.SurfaceTransactionApplier` | | leash transforms |
+
+### Pixel `RectFSpringAnim` vs ColorOS `CustomRectFSpringAnim`
+
+Pixel: **3 channels** — `RECT_CENTER_X`, `RECT_Y` (springs, `mStiffnessX/Y`, `mDampingX/Y` from
+`R.dimen.swipe_up_rect_*`) and `RECT_SCALE_PROGRESS` (`rectStiffness`); configs `DefaultSpringConfig`,
+`TaskbarHotseatSpringConfig`, `WidgetSpringConfig`. Output: `OnUpdateListener(RectF, progress)`.
+
+ColorOS: **7 channels** (X, Y, W, aspect, radius, alpha, rotate) with per-channel delays and presets.
+
+→ First hook target: replace the spring driving inside `RectFSpringAnim.start()` with a port of
+`CustomRectFSpringAnim`, keep emitting the same `OnUpdateListener` callbacks so the rest of Pixel's
+pipeline (FloatingIconView, leash transforms) keeps working. Then: radius/alpha from our channels,
+then the launch path in `QuickstepTransitionManager` (Pixel uses duration+interpolator there,
+ColorOS uses the open spring preset).
