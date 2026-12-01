@@ -508,3 +508,14 @@ ColorOS switches the end target at reverse start (`redirectAllRecentsEndTargetTo
 Port: `setEndTarget(LAST_TASK)` at reverse start (state guard is suppressed during the reverse), and after Pixel's
 `onConsumerAboutToBeSwitched` the reversing driver stops in place, handing the window to the new gesture.
 Next: seed the new gesture with the window's current state (ColorOS `isInheritForReverseAnim`) to remove the jump.
+
+## v0.5.11 — a tap on the target icon never becomes a new system gesture
+
+0.5.10: swipe during reverse works. New failure: after a couple of cycles a tap on the (hotseat) icon while the window
+flew home produced `reset < onConsumerAboutToBeSwitched < OtherActivityInputConsumer < TouchInteractionHandler.onInputEvent`
+→ `finishInner toHome=true` and no `icon click`: Pixel's TIS took the touch near the bottom as the start of a new swipe,
+reset the running gesture and the new consumer ate the tap (~1 s "no reaction").
+ColorOS handles a tap on the flying icon in the icon itself (`ai7`/`bi7` on the icon surface), never as a gesture.
+Port: hook `TouchInteractionHandler.onInputEvent`; a DOWN inside the target icon (+24 dp) of a close still flying home
+hides that whole touch sequence from TIS; the tap reaches the launcher via the gesture's `InputConsumerProxy` → click → reverse.
+Swipes starting elsewhere are unchanged.

@@ -88,6 +88,8 @@ public final class RectFSpringAnimHook {
     private Field fCurrentShift, fShiftValue;
     /** InputConsumerProxy → touch sequence swallowed because a reverse is in flight. */
     private final Map<Object, Boolean> swallowTouch = Collections.synchronizedMap(new WeakHashMap<>());
+    /** Current TouchInteractionHandler touch sequence is kept away from Pixel's gesture detection. */
+    private volatile boolean hideFromTis;
     private Method mGetRunningTask, mResumeLastTask, mFinishToHome, mSetEndTarget;
     /** Handlers whose resumeLastTask() already ran (by Pixel or by us). */
     private final Map<Object, Boolean> resumedHandlers = new WeakHashMap<>();
@@ -250,6 +252,37 @@ public final class RectFSpringAnimHook {
             if (m.getName().startsWith("lambda$setupWindowAnimationToHome")) xp.deoptimize(m);
         }
 
+        // ColorOS: a tap on the flying window's target icon is handled by the icon itself (ai7/bi7 on the
+        // icon surface) and never becomes a new system gesture. Pixel's TouchInteractionHandler treats a
+        // touch near the bottom (hotseat) as the start of a new swipe, resets the running gesture to home
+        // and eats the tap. Keep that touch sequence away from it; it still reaches the launcher through
+        // the gesture's InputConsumerProxy as a normal click (→ reverse).
+        try {
+            final Class<?> tis = cl.loadClass("com.android.quickstep.TouchInteractionHandler");
+            final Method onInput = Reflect.method(tis, "onInputEvent", android.view.InputEvent.class);
+            xp.hook(onInput).intercept(chain -> {
+                final Object e = chain.getArg(0);
+                if (!(e instanceof MotionEvent)) return chain.proceed();
+                final MotionEvent ev = (MotionEvent) e;
+                final int a = ev.getActionMasked();
+                if (a == MotionEvent.ACTION_DOWN) {
+                    hideFromTis = false;
+                    final Driver d = flyingHomeOverIcon(ev.getRawX(), ev.getRawY());
+                    if (d != null) {
+                        hideFromTis = true;
+                        xp.log(Log.INFO, TAG, "ENGINE tap on target icon of " + d.pkg + " kept from gesture detection");
+                    }
+                }
+                if (hideFromTis) {
+                    if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) hideFromTis = false;
+                    return null;
+                }
+                return chain.proceed();
+            });
+        } catch (Throwable t) {
+            xp.log(Log.WARN, TAG, "TouchInteractionHandler hook unavailable", t);
+        }
+
         // A new swipe during a reverse: Pixel switches input consumers and (with LAST_TASK) cancels the old
         // handler's animation so the new gesture continues the same recents animation. Let Pixel do that
         // first (so the old handler is marked canceled and will not resume the task), then yield the window.
@@ -369,6 +402,16 @@ public final class RectFSpringAnimHook {
         synchronized (drivers) {
             for (Driver d : drivers.values()) {
                 if (d.handler == handler && !d.ended) return d;
+            }
+        }
+        return null;
+    }
+
+    /** A gesture close still flying home whose target icon contains the point. */
+    private Driver flyingHomeOverIcon(float x, float y) {
+        synchronized (drivers) {
+            for (Driver d : drivers.values()) {
+                if (d.handler != null && !d.ended && !d.reversing && d.animator.isRunning() && d.hitIcon(x, y)) return d;
             }
         }
         return null;
@@ -544,6 +587,13 @@ public final class RectFSpringAnimHook {
         }
 
         // ---- reverse (ColorOS ICON_CLICK)
+
+        boolean hitIcon(float x, float y) {
+            final float slop = REVERSE_TOUCH_SLOP_DP * Resources.getSystem().getDisplayMetrics().density;
+            final RectF icon = new RectF(targetRef);
+            icon.inset(-slop, -slop);
+            return icon.contains(x, y);
+        }
 
         boolean hit(float x, float y) {
             final float slop = REVERSE_TOUCH_SLOP_DP * Resources.getSystem().getDisplayMetrics().density;
