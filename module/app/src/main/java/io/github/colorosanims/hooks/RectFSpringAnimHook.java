@@ -230,6 +230,21 @@ public final class RectFSpringAnimHook {
             return chain.proceed();
         });
 
+        // Pixel feeds updateSysUiFlags(max(progress, shiftAtRelease)) every frame, so willFinishToHome and
+        // the launcher system-bar flags stay "home" for the whole reverse. ColorOS (i3.x0) derives them from
+        // a shift that follows the window, so while reversing we pass the spring's own progress instead.
+        final Method updateSysUi = Reflect.method(handler, "updateSysUiFlags", float.class);
+        xp.hook(updateSysUi).intercept(chain -> {
+            final Driver d = driverFor(chain.getThisObject());
+            if (d != null && d.reversing && !d.takenOver) {
+                return chain.proceed(new Object[]{Math.max(0f, d.animator.progress())});
+            }
+            return chain.proceed();
+        });
+        for (Method m : handler.getDeclaredMethods()) {
+            if (m.getName().startsWith("lambda$setupWindowAnimationToHome")) xp.deoptimize(m);
+        }
+
         // Pixel's launcher-state guard (mStateListener → onInvalidStateReached) finishes the recents
         // transition and resets the handler mid-flight; ColorOS has no such reset during a reverse.
         for (Method m : handler.getDeclaredMethods()) {
@@ -478,7 +493,7 @@ public final class RectFSpringAnimHook {
         boolean downForReverse;
         boolean homeFinishDeferred;
         boolean ended;
-        private boolean takenOver;
+        boolean takenOver;
         private boolean interruptedExternally;
         private boolean pendingPixelEnd;
         private boolean pendingCancel;

@@ -464,3 +464,12 @@ ColorOS `fxa.c` = `TaskViewInterruptAnimTouchController.redirectAllRecentsEndTar
 `GestureState.setEndTarget(target, false)` + launcher state for target + `RecentsAnimationController.o(target.isLauncher)`
 (`qz8.o` = setWillFinishToHome) + `we7.o0 = true`.
 Port: `RecentsAnimationController.setWillFinishToHome(false)` at reverse start (end target still set on landing).
+
+## v0.5.7 — willFinishToHome follows the window during a reverse
+
+0.5.6: `setWillFinishToHome(false)` was sent, Shell still logged `willFinishToHome=true`. Cause:
+`AbsSwipeUpHandler.lambda$setupWindowAnimationToHome$0` (OnUpdateListener on the home spring) calls
+`updateSysUiFlags(max(progress, getCurrentShiftValue()))` every frame → `setWillFinishToHome(shift > 0.15 && HOME)`;
+the shift at release never changes during the fly-home, so the flag is rewritten to true each frame.
+ColorOS `i3.x0(shift)` is the same rule (`qz8.o(shift > 0.15)`) but its shift follows the window, so it drops to
+false as the reverse reaches full size. Port: while reversing, `updateSysUiFlags` receives the spring's progress.
