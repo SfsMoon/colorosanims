@@ -118,3 +118,25 @@ Plan: **LSPosed module hooking Pixel Launcher (Launcher3/Quickstep)**:
 3. Hook swipe-up home flow (`SwipeUpAnimationLogic` / `RectFSpringAnim` / `LauncherSwipeHandlerV2`)
    to use ColorOS close presets, icon surface layering and radius curves.
 4. Recents launch, quick switch, interrupted-open (`SWIPE_BREAK_LAUNCH`) afterwards.
+
+## Target device
+
+| | |
+|---|---|
+| Device | Pixel 8 Pro (`husky`) |
+| Build | `google/husky/husky:17/CP4A.261105.040.A1/16581829`, Android 17 (SDK 37), patch 2026-11-05 |
+| Root | KernelSU 3.4.2 + ZygiskNext + SUSFS |
+| Hook framework | LSPosed (Zygisk) |
+| Launcher | stock Pixel Launcher (`com.google.android.apps.nexuslauncher`, versionName 17) |
+
+Donor and target are both Android 17 → same remote-transition / WM Shell generation.
+
+QuickSwitch (recents provider swap) is installed but unused — must stay off so that Pixel Launcher
+remains the recents provider (it is the process that drives app open/close remote animations).
+
+### Reference: Pixel Launcher Evolved v0.1.8 (LSPosed module, does not touch animations)
+Uses the modern **libxposed API** (`META-INF/xposed/java_init.list`, minApi 101 / targetApi 102,
+static scope `nexuslauncher`, `systemui`, `wallpaper`) + **DexKit** for obfuscated members.
+It hooks Launcher3 classes by their real names (`com.android.launcher3.QuickstepTransitionManager`,
+`Launcher`, `LauncherState`, `anim.PendingAnimation`, `DeviceProfile`, …) → those core names are
+kept un-obfuscated in Pixel Launcher. Our module should follow the same stack (libxposed + DexKit).
