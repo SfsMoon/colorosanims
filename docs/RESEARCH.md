@@ -617,3 +617,19 @@ User: after disabling quick switch the window scale steps like 60 fps on fast op
 also installs a `SurfaceTransactionApplier` on the remote target handles (window transforms applied in sync with the
 RecentsView frame) — skipping it dropped that sync. Quick switch stays off through the no-op `getRecentsViewDispatcher`
 (no strip scroll → nothing to follow) and the NEW_TASK → LAST_TASK end-target mapping.
+
+## v0.7.0 — SWIPE_BREAK_LAUNCH: a new swipe catches an opening / reversing window
+
+0.6.6 confirmed smooth. Bridge "catch the flying window", read from ColorOS first:
+
+| step | ColorOS | Pixel counterpart (ours) |
+|---|---|---|
+| start | recents-animation start runnable `t77` → `gesture/c.n1()` = registry `ck.g()` (running anims that are *open or reversed*) → `SwipeBreakLaunchAnimRunner` / `SwipeBreakLaunchAnimCreator` → `x52.connectFromPriorAnimIfNeeded` → `nj2.g()` (copyNextAnimState: new spring from the old rect + per-channel velocity, alpha forced to 1 `t0.x = 1`) | `AbsSwipeUpHandler.onRecentsAnimationStart` → `AnimEngine.takeOver(pkg, CLOSE)` (running `Launch`), or the state a reversing close offered when this gesture's consumer switch displaced it |
+| spring | `AnimationType.SWIPE_BREAK_LAUNCH` → preset `p7a`: every channel 400 / 1.0 (radius `t`, alpha `v` too), rotate 550, no delay | `SpringPreset.SWIPE_BREAK` |
+| every frame | `gesture/c.applyScrollAndTransform`: if the break spring runs, `RectF b = gza.b()` (TaskViewSimulator rect) → `nj2.G(rect)` = retarget only; the surface is drawn from the spring (`SwipeBreakLaunchAnimCreator$…$3.onUpdate`) | `TaskViewSimulator.onBuildTargetParams`: after Pixel built its matrix, `getCurrentRect()` → `RectSpringAnimator.follow()`, then crop (spring aspect, centered) + `setRectToRect(crop, springRect)` replace Pixel's matrix/crop. Our own frames re-run `TaskViewSimulator.apply` so the window keeps moving while the finger rests |
+| release HOME | release animation connects from the break spring (`connectFromPriorAnimIfNeeded`) | `startDriver` → `SwipeBreakHook.claim(handler)` → close spring `startFrom(breakState, …, SWIPE_TO_HOME)` |
+| release LAST_TASK / RECENTS | gesture end anim lands with the spring | `onSettledOnEndTarget` deferred until the break spring rests (max 450 ms); content: back-to-app → `settleBehindApp`, recents → `close` |
+
+Not a break (checked): a swipe while a window flies **home** — `onConsumerAboutToBeSwitched` has
+`maybeContinueAnim = … && !endTarget.isLauncher`, and `OplusResetGestureInputConsumer` (`gq7`) finishes the previous
+recents animation to home on DOWN when its end target is HOME. Same as Pixel's reset → finish-to-home, kept.

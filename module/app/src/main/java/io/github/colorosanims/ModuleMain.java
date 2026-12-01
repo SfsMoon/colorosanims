@@ -9,6 +9,7 @@ import io.github.colorosanims.hooks.ContentAnimHook;
 import io.github.colorosanims.hooks.IconClickHook;
 import io.github.colorosanims.hooks.QuickSwitchHook;
 import io.github.colorosanims.hooks.RectFSpringAnimHook;
+import io.github.colorosanims.hooks.SwipeBreakHook;
 import io.github.libxposed.api.XposedModule;
 
 /** LSPosed entry point (listed in {@code META-INF/xposed/java_init.list}). */
@@ -36,6 +37,13 @@ public final class ModuleMain extends XposedModule {
                 new IconClickHook(this, cl, springs).install();
             } catch (Throwable t) {
                 log(Log.ERROR, TAG, "Icon click hook failed", t);
+            }
+            try {
+                final SwipeBreakHook breaks = new SwipeBreakHook(this, cl, springs);
+                breaks.install();
+                springs.setBreakHook(breaks);
+            } catch (Throwable t) {
+                log(Log.ERROR, TAG, "Swipe break hook failed", t);
             }
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "RectFSpringAnim hook failed", t);

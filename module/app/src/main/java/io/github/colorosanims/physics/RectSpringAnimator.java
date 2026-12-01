@@ -92,6 +92,37 @@ public final class RectSpringAnimator implements Choreographer.FrameCallback {
 
     /** Continues from an inherited state (ColorOS break param): same rect, same per-channel velocity. */
     public void startFrom(MotionState s, RectF to, SpringPreset preset) {
+        startFrom(s, to, preset, 1f, 0f);
+    }
+
+    /**
+     * ColorOS SWIPE_BREAK_LAUNCH ({@code nj2.g} copyNextAnimState): continue from an inherited state but
+     * towards a window, i.e. window corners and an opaque window.
+     */
+    public void startFollow(MotionState s, RectF to, SpringPreset preset) {
+        startFrom(s, to, preset, 0f, 1f);
+    }
+
+    /**
+     * ColorOS {@code nj2.G}: the target follows the finger. Retargets a running spring (velocity kept) or
+     * restarts a settled one from where it rests.
+     */
+    public void follow(RectF to) {
+        if (running) {
+            if (!targetRect.equals(to)) retarget(to);
+            return;
+        }
+        computeRect();
+        if (Math.abs(currentRect.left - to.left) < 0.5f && Math.abs(currentRect.top - to.top) < 0.5f
+                && Math.abs(currentRect.right - to.right) < 0.5f && Math.abs(currentRect.bottom - to.bottom) < 0.5f) {
+            return;
+        }
+        final MotionState s = new MotionState();
+        snapshot(s);
+        startFollow(s, to, preset);
+    }
+
+    private void startFrom(MotionState s, RectF to, SpringPreset preset, float radiusTo, float alphaTo) {
         this.preset = preset;
         trackRatio = s.trackRatio;
         startRect.set(s.rect);
@@ -112,8 +143,8 @@ public final class RectSpringAnimator implements Choreographer.FrameCallback {
         y.start(trackedY(s.rect), trackedY(to), s.vY, 0);
         width.start(s.rect.width(), to.width(), s.vWidth, 0);
         ratio.start(aspect(s.rect), aspect(to), s.vRatio, 0);
-        radius.start(s.iconness, 1f, 0f, 0);
-        alpha.start(s.alpha, 0f, 0f, preset.alphaDelayMs);
+        radius.start(s.iconness, radiusTo, 0f, 0);
+        alpha.start(s.alpha, alphaTo, 0f, alphaTo < s.alpha ? preset.alphaDelayMs : 0);
         rotate.start(0f, 0f, 0f, 0);
 
         running = true;

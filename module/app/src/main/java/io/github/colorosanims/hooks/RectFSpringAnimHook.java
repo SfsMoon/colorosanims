@@ -97,6 +97,9 @@ public final class RectFSpringAnimHook {
     /** Handlers whose resumeLastTask() already ran (by Pixel or by us). */
     private final Map<Object, Boolean> resumedHandlers = new WeakHashMap<>();
     private Object lastTaskTarget;
+    private Method mGetEndTarget;
+    /** ColorOS SWIPE_BREAK_LAUNCH: a new gesture that caught an opening window. */
+    private SwipeBreakHook breakHook;
 
     public RectFSpringAnimHook(XposedModule xp, ClassLoader cl) {
         this.xp = xp;
@@ -198,6 +201,7 @@ public final class RectFSpringAnimHook {
         fShiftValue = Reflect.field(fCurrentShift.getType(), "value");
         final Class<?> endTargetCls = cl.loadClass("com.android.quickstep.GestureState$GestureEndTarget");
         mSetEndTarget = Reflect.method(fGestureState.getType(), "setEndTarget", endTargetCls, boolean.class);
+        mGetEndTarget = Reflect.method(fGestureState.getType(), "getEndTarget");
         for (Object c : endTargetCls.getEnumConstants()) {
             if ("LAST_TASK".equals(((Enum<?>) c).name())) lastTaskTarget = c;
         }
@@ -328,6 +332,13 @@ public final class RectFSpringAnimHook {
             if (d != null && !d.ended && d.animator.isRunning()) {
                 xp.log(Log.INFO, TAG, "ENGINE new gesture during " + (d.reversing ? "reverse " : "fly-home ") + d.pkg
                         + ": window handed to it at " + d.animator.getCurrentRect().toShortString());
+                if (d.reversing && breakHook != null) {
+                    // A reversed close is a launch for ColorOS (registry g(): open || reversed): the new
+                    // gesture catches it (SWIPE_BREAK_LAUNCH) from its current rect and velocity.
+                    final MotionState s = new MotionState();
+                    d.animator.snapshot(s);
+                    breakHook.offer(d.pkg, s);
+                }
                 d.interrupt();
             }
             return r;
@@ -532,7 +543,20 @@ public final class RectFSpringAnimHook {
         return false;
     }
 
-    private String gesturePackage(Object handler) {
+    public void setBreakHook(SwipeBreakHook b) {
+        breakHook = b;
+    }
+
+    /** The gesture of {@code handler} ends (or is set to end) back in its app. */
+    boolean isLastTask(Object handler) {
+        try {
+            return mGetEndTarget != null && mGetEndTarget.invoke(fGestureState.get(handler)) == lastTaskTarget;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    String gesturePackage(Object handler) {
         if (handler == null || fGestureState == null) return null;
         try {
             final Object gs = fGestureState.get(handler);
@@ -568,10 +592,14 @@ public final class RectFSpringAnimHook {
             ((Animator.AnimatorListener) l).onAnimationStart(null);
         }
 
-        // A back/remote close while the app is still opening continues from the open's state.
-        // (A swipe starts from where the finger left the window, so it never inherits.)
+        // A back/remote close while the app is still opening continues from the open's state. A swipe
+        // starts from where the finger left the window — unless that gesture caught an opening window:
+        // then the window is drawn by the break spring and the close continues from it (ColorOS
+        // connectFromPriorAnimIfNeeded on the release animation).
         final AnimEngine engine = AnimEngine.get();
-        final MotionState inherited = !gesture && engine != null ? engine.takeOver(pkg, AnimEngine.Kind.CLOSE) : null;
+        final MotionState inherited = gesture
+                ? (handler != null && breakHook != null ? breakHook.claim(handler) : null)
+                : engine != null ? engine.takeOver(pkg, AnimEngine.Kind.CLOSE) : null;
         if (inherited != null) {
             d.animator.startFrom(inherited, target, preset);
         } else {

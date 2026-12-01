@@ -54,6 +54,14 @@ public final class SpringPreset {
             p(250f, 0.84f), p(250f, 0.84f), p(250f, 0.84f), p(250f, 0.84f),
             p(400f, 1.0f), p(3000f, 1.0f), p(550f, 1.0f), 110);
 
+    /**
+     * A new swipe catching an opening (or reversed) window — SWIPE_BREAK_LAUNCH, {@code p7a}: every channel
+     * critically damped at 400, so the window chases the finger without overshoot.
+     */
+    public static final SpringPreset SWIPE_BREAK = new SpringPreset("swipeBreak/p7a",
+            p(400f, 1.0f), p(400f, 1.0f), p(400f, 1.0f), p(400f, 1.0f),
+            p(400f, 1.0f), p(400f, 1.0f), p(550f, 1.0f), 0);
+
     @Override
     public String toString() {
         return name;
