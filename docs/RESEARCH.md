@@ -496,3 +496,15 @@ Pixel (Android 17) has two "any touch kills the fly-home" paths: `InputConsumerP
 ColorOS has neither (its touch predicate `i3.R` never ends the window animation). Both are now suppressed for every
 running close, not only for a touch armed for reverse; the touch itself still reaches the launcher.
 (User: older Pixel builds did not kill the animation on touch either.)
+
+## v0.5.10 — new swipe during a reverse no longer finishes to home
+
+0.5.9 log: the reverse was killed by `TouchInteractionHandler.onInputEvent` (DOWN in the swipe-up region → new
+gesture) → `AbsSwipeUpHandler.onConsumerAboutToBeSwitched` → (endTarget HOME is a launcher target) →
+`STATE_FINISH_WITH_NO_END + reset()` → `finishInner: toHome=true`.
+Pixel: `onConsumerAboutToBeSwitched` with a running recents animation and a **non-launcher** end target calls
+`cancelCurrentAnimation()` instead (old handler canceled, recents animation continues for the new gesture).
+ColorOS switches the end target at reverse start (`redirectAllRecentsEndTargetTo(LAST_TASK)`).
+Port: `setEndTarget(LAST_TASK)` at reverse start (state guard is suppressed during the reverse), and after Pixel's
+`onConsumerAboutToBeSwitched` the reversing driver stops in place, handing the window to the new gesture.
+Next: seed the new gesture with the window's current state (ColorOS `isInheritForReverseAnim`) to remove the jump.

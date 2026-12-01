@@ -250,6 +250,20 @@ public final class RectFSpringAnimHook {
             if (m.getName().startsWith("lambda$setupWindowAnimationToHome")) xp.deoptimize(m);
         }
 
+        // A new swipe during a reverse: Pixel switches input consumers and (with LAST_TASK) cancels the old
+        // handler's animation so the new gesture continues the same recents animation. Let Pixel do that
+        // first (so the old handler is marked canceled and will not resume the task), then yield the window.
+        xp.hook(Reflect.method(handler, "onConsumerAboutToBeSwitched")).intercept(chain -> {
+            final Driver d = driverFor(chain.getThisObject());
+            final Object r = chain.proceed();
+            if (d != null && d.reversing && !d.ended) {
+                xp.log(Log.INFO, TAG, "ENGINE new gesture during reverse " + d.pkg + ": window handed to it at "
+                        + d.animator.getCurrentRect().toShortString());
+                d.interrupt();
+            }
+            return r;
+        });
+
         // Pixel's launcher-state guard (mStateListener → onInvalidStateReached) finishes the recents
         // transition and resets the handler mid-flight; ColorOS has no such reset during a reverse.
         for (Method m : handler.getDeclaredMethods()) {
@@ -561,6 +575,11 @@ public final class RectFSpringAnimHook {
                 } catch (Throwable t) {
                     xp.log(Log.ERROR, TAG, "setWillFinishToHome(false) failed", t);
                 }
+                // ColorOS redirectAllRecentsEndTargetTo(LAST_TASK): end target switches at reverse start.
+                // (Pixel's launcher-state guard is suppressed while the reverse flies.) With a non-launcher
+                // target a new swipe makes Pixel hand the recents animation over (cancelCurrentAnimation)
+                // instead of reset() → finish to home.
+                mSetEndTarget.invoke(fGestureState.get(handler), lastTaskTarget, false);
                 reverseFullWidth = full.width();
                 try {
                     releaseShift = fShiftValue.getFloat(fCurrentShift.get(handler));
