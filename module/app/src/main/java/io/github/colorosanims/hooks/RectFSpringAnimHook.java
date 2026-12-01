@@ -223,6 +223,10 @@ public final class RectFSpringAnimHook {
 
         // (1) keep the gesture alive while our close spring flies
         xp.hook(mFinishToHome).intercept(chain -> {
+            if (parallelOpen.containsKey(chain.getThisObject())) {
+                xp.log(Log.INFO, TAG, "ENGINE finish-to-home held: a parallel launch owns this recents animation");
+                return null;
+            }
             final Driver d = driverFor(chain.getThisObject());
             if (d != null && d.animator.isRunning() && !d.reversing) {
                 if (!d.homeFinishDeferred) {
@@ -544,6 +548,20 @@ public final class RectFSpringAnimHook {
         return false;
     }
 
+    /** Handlers whose recents animation now also carries a parallel launch (ParallelOpenHook). */
+    private final Map<Object, Boolean> parallelOpen = Collections.synchronizedMap(new WeakHashMap<>());
+
+    void setParallelOpen(Object handler, boolean on) {
+        if (on) parallelOpen.put(handler, Boolean.TRUE);
+        else parallelOpen.remove(handler);
+    }
+
+    /** Package whose close is flying home for this gesture handler (not reversing), else null. */
+    String flyingHomePackage(Object handler) {
+        final Driver d = driverFor(handler);
+        return d != null && !d.reversing && d.animator.isRunning() ? d.pkg : null;
+    }
+
     public void setBreakHook(SwipeBreakHook b) {
         breakHook = b;
     }
@@ -574,24 +592,6 @@ public final class RectFSpringAnimHook {
             return task == null ? null : (String) Reflect.method(task.getClass(), "getPackageName").invoke(task);
         } catch (Throwable t) {
             return null;
-        }
-    }
-
-    /** RecentsAnimationController.mController.setInputConsumerEnabled(false), off the UI thread like Pixel's enable. */
-    private void disableInputConsumer(Object controller) {
-        try {
-            final Object compat = Reflect.field(controller.getClass(), "mController").get(controller);
-            final Method set = Reflect.method(compat.getClass(), "setInputConsumerEnabled", boolean.class);
-            android.os.AsyncTask.THREAD_POOL_EXECUTOR.execute(() -> {
-                try {
-                    set.invoke(compat, false);
-                    xp.log(Log.INFO, TAG, "ENGINE recents input consumer disabled (reverse: app takes touches)");
-                } catch (Throwable t) {
-                    xp.log(Log.ERROR, TAG, "setInputConsumerEnabled(false) failed", t);
-                }
-            });
-        } catch (Throwable t) {
-            xp.log(Log.ERROR, TAG, "disableInputConsumer failed", t);
         }
     }
 
@@ -715,6 +715,8 @@ public final class RectFSpringAnimHook {
 
         boolean reversing;
         boolean downForReverse;
+        /** Launcher's recents input consumer, unregistered while this reverse flies. */
+        private Object unregisteredConsumer;
         float releaseShift, reverseFullWidth;
         boolean homeFinishDeferred;
         boolean ended;
@@ -750,6 +752,30 @@ public final class RectFSpringAnimHook {
             return icon.contains(x, y);
         }
 
+        private void unregisterInputConsumer() {
+            try {
+                final Object proxy = fInputProxy.get(handler);
+                final Object icc = Reflect.field(proxy.getClass(), "mInputConsumerController").get(proxy);
+                Reflect.method(icc.getClass(), "unregisterInputConsumer").invoke(icc);
+                unregisteredConsumer = icc;
+                xp.log(Log.INFO, TAG, "ENGINE " + pkg + ": recents input consumer removed (reverse: app takes touches)");
+            } catch (Throwable t) {
+                xp.log(Log.ERROR, TAG, "unregisterInputConsumer failed", t);
+            }
+        }
+
+        private void restoreInputConsumer() {
+            final Object icc = unregisteredConsumer;
+            if (icc == null) return;
+            unregisteredConsumer = null;
+            try {
+                Reflect.method(icc.getClass(), "registerInputConsumer").invoke(icc);
+                xp.log(Log.INFO, TAG, "ENGINE " + pkg + ": recents input consumer restored");
+            } catch (Throwable t) {
+                xp.log(Log.ERROR, TAG, "registerInputConsumer failed", t);
+            }
+        }
+
         boolean tryReverse() {
             if (handler == null || reversing || ended || !animator.isRunning()) return false;
             try {
@@ -771,10 +797,12 @@ public final class RectFSpringAnimHook {
                     xp.log(Log.ERROR, TAG, "setWillFinishToHome(false) failed", t);
                 }
                 // ColorOS zh7.tryReverseRecentAnim → qz8.f() = disableInputConsumer: the reversing app takes touches
-                // right away. Shell keeps focus on the transient-hide task while the recents transition plays
-                // (TransitionController.shouldKeepFocus), so with the recents input consumer gone the touch reaches
-                // the app window, whose input region follows its leash transform.
-                disableInputConsumer(controller);
+                // right away. On AOSP Shell setInputConsumerEnabled(false) is a no-op (true only moves focus to
+                // recents); the consumer is the launcher's "recents_animation_input_consumer" window
+                // (InputConsumerController), so it is unregistered for the reverse and registered again when the
+                // reverse ends or is displaced. Shell keeps focus on the transient-hide task meanwhile
+                // (TransitionController.shouldKeepFocus), so the touch reaches the app window.
+                unregisterInputConsumer();
                 // ColorOS redirectAllRecentsEndTargetTo(LAST_TASK): end target switches at reverse start.
                 // (Pixel's launcher-state guard is suppressed while the reverse flies.) With a non-launcher
                 // target a new swipe makes Pixel hand the recents animation over (cancelCurrentAnimation)
@@ -896,6 +924,7 @@ public final class RectFSpringAnimHook {
             ended = true;
             mainHandler.removeCallbacks(deferredEnd);
             drivers.remove(anim);
+            restoreInputConsumer();
             final AnimEngine engine = AnimEngine.get();
             if (engine != null && !takenOver) engine.unregister(this, last, interruptedExternally);
             if (reversing && !takenOver) {

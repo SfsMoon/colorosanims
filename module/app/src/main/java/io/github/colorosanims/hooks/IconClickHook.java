@@ -57,7 +57,7 @@ public final class IconClickHook {
         xp.log(Log.INFO, TAG, "Icon click hooked");
     }
 
-    private static String targetPackage(Object itemInfo) {
+    static String targetPackage(Object itemInfo) {
         if (itemInfo == null) return null;
         try {
             final Object pkg = Reflect.method(itemInfo.getClass(), "getTargetPackage").invoke(itemInfo);

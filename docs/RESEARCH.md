@@ -690,3 +690,22 @@ transition plays (`TransitionController.shouldKeepFocus`), so the touch reaches 
 consumer through Pixel's own `startInterceptingTouchesForGesture`.
 Pixel counterpart of ColorOS `OplusResetGestureInputConsumer` (`gq7`): `ResetGestureInputConsumer` →
 `finishRunningRecentsAnimation`.
+
+## v0.8.0 — parallel launch while a close flies; reverse really takes touches
+
+0.7.4 log:
+- reverse: `recents input consumer disabled` logged but touches still hit `recents_animation_input_consumer`. AOSP Shell
+  `RecentsController.setInputConsumerEnabled(false)` does nothing (true only moves focus to recents); the consumer is the
+  launcher's own window (`InputConsumerController.getRecentsAnimationInputConsumer()`, registered once in
+  `TouchInteractionHandler.onUserUnlocked`). Now `tryReverse()` unregisters it (via the handler's
+  `InputConsumerProxy.mInputConsumerController`) and the driver re-registers it on end / displacement.
+- tap on another icon while a close flies: click → `START` → Shell merges the OPEN into the recents transition
+  (`Transition was merged: (#519) into (#518)`) → Pixel `AbsSwipeUpHandler.onTasksAppeared` → task not started by the
+  gesture → `onInvalidTasksAppeared` → `finish(toHome=false)` at once: B pops up unanimated, A vanishes.
+ColorOS (`gesture/c` task-appeared path, ~l.15040): shows the appeared leash (alpha 0, layer above the closing app),
+`setEndTarget`, `qz8.f()` (input consumer off), then `startParallelOpenAnim(targets, …, finishCallback)` — B opens with
+the normal launch animation while A keeps flying. Ported as `ParallelOpenHook`: `onTasksAppeared` while our close flies
+home and the appeared package matches a fresh icon click → B's leash is driven by the open spring (`o7a`) from the
+clicked icon (crop to the rect's aspect + scale/position + corner radius + alpha, public SurfaceControl API); A's
+deferred `finishCurrentTransitionToHome` is held; when B lands Pixel's original `onTasksAppeared` runs (ORIGIN invoker)
+and finishes the recents animation to B.

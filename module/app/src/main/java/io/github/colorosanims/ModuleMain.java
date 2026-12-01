@@ -7,6 +7,7 @@ import io.github.colorosanims.engine.AnimEngine;
 import io.github.colorosanims.hooks.AppLaunchHook;
 import io.github.colorosanims.hooks.ContentAnimHook;
 import io.github.colorosanims.hooks.IconClickHook;
+import io.github.colorosanims.hooks.ParallelOpenHook;
 import io.github.colorosanims.hooks.QuickSwitchHook;
 import io.github.colorosanims.hooks.RectFSpringAnimHook;
 import io.github.colorosanims.hooks.SwipeBreakHook;
@@ -44,6 +45,11 @@ public final class ModuleMain extends XposedModule {
                 springs.setBreakHook(breaks);
             } catch (Throwable t) {
                 log(Log.ERROR, TAG, "Swipe break hook failed", t);
+            }
+            try {
+                new ParallelOpenHook(this, cl, springs).install();
+            } catch (Throwable t) {
+                log(Log.ERROR, TAG, "Parallel open hook failed", t);
             }
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "RectFSpringAnim hook failed", t);
