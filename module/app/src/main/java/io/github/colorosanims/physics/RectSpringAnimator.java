@@ -268,6 +268,7 @@ public final class RectSpringAnimator implements Choreographer.FrameCallback {
     }
 
     public RectF getCurrentRect() { return currentRect; }
+    public float getStartWidth() { return startRect.width(); }
     public RectF getTargetRect() { return targetRect; }
     public boolean isRunning() { return running; }
     public SpringPreset getPreset() { return preset; }

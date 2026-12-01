@@ -85,6 +85,9 @@ public final class RectFSpringAnimHook {
 
     // AbsSwipeUpHandler
     private Field fGestureState, fRecentsController, fAnimationCanceled, fHandlerContext, fInputProxy;
+    private Field fCurrentShift, fShiftValue;
+    /** InputConsumerProxy → touch sequence swallowed because a reverse is in flight. */
+    private final Map<Object, Boolean> swallowTouch = Collections.synchronizedMap(new WeakHashMap<>());
     private Method mGetRunningTask, mResumeLastTask, mFinishToHome, mSetEndTarget;
     /** Handlers whose resumeLastTask() already ran (by Pixel or by us). */
     private final Map<Object, Boolean> resumedHandlers = new WeakHashMap<>();
@@ -186,6 +189,8 @@ public final class RectFSpringAnimHook {
         mGetRunningTask = Reflect.method(fGestureState.getType(), "getRunningTask");
         mResumeLastTask = Reflect.method(handler, "resumeLastTask");
         mFinishToHome = Reflect.method(handler, "finishCurrentTransitionToHome");
+        fCurrentShift = Reflect.field(handler, "mCurrentShift");
+        fShiftValue = Reflect.field(fCurrentShift.getType(), "value");
         final Class<?> endTargetCls = cl.loadClass("com.android.quickstep.GestureState$GestureEndTarget");
         mSetEndTarget = Reflect.method(fGestureState.getType(), "setEndTarget", endTargetCls, boolean.class);
         for (Object c : endTargetCls.getEnumConstants()) {
@@ -267,7 +272,21 @@ public final class RectFSpringAnimHook {
         final Method onMotion = Reflect.method(proxy, "onInputConsumerMotionEvent", MotionEvent.class);
         xp.hook(onMotion).intercept(chain -> {
             final MotionEvent ev = (MotionEvent) chain.getArg(0);
+            final Object proxyObj = chain.getThisObject();
+            if (Boolean.TRUE.equals(swallowTouch.get(proxyObj))) {
+                final int a = ev.getActionMasked();
+                if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) swallowTouch.remove(proxyObj);
+                return true;
+            }
             if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                final Driver rd = driverForProxy(proxyObj);
+                if (rd != null && rd.reversing && !rd.ended) {
+                    // ColorOS: a touch during a reverse does not kill it. Pixel would invalidate the gesture
+                    // and finish it to home, so the whole touch sequence is swallowed here.
+                    xp.log(Log.INFO, TAG, "ENGINE swallow touch during reverse " + rd.pkg);
+                    swallowTouch.put(proxyObj, Boolean.TRUE);
+                    return true;
+                }
                 xp.log(Log.INFO, TAG, "DIAG proxy DOWN proxy=" + id(chain.getThisObject()) + " t=" + ev.getEventTime()
                         + " down=" + ev.getDownTime() + " xy=" + (int) ev.getRawX() + "," + (int) ev.getRawY());
                 final Driver d = driverForProxy(chain.getThisObject());
@@ -363,7 +382,7 @@ public final class RectFSpringAnimHook {
             if (!(c.startsWith("com.android.") || c.startsWith("android.view.") || c.startsWith("android.os.Handler"))) continue;
             final String simple = c.substring(c.lastIndexOf('.') + 1);
             sb.append(n == 0 ? "" : " < ").append(simple).append('.').append(e.getMethodName());
-            if (++n >= 7) break;
+            if (++n >= 12) break;
         }
         return sb.toString();
     }
@@ -491,6 +510,7 @@ public final class RectFSpringAnimHook {
 
         boolean reversing;
         boolean downForReverse;
+        float releaseShift, reverseFullWidth;
         boolean homeFinishDeferred;
         boolean ended;
         boolean takenOver;
@@ -538,8 +558,14 @@ public final class RectFSpringAnimHook {
                 } catch (Throwable t) {
                     xp.log(Log.ERROR, TAG, "setWillFinishToHome(false) failed", t);
                 }
+                reverseFullWidth = full.width();
+                try {
+                    releaseShift = fShiftValue.getFloat(fCurrentShift.get(handler));
+                } catch (Throwable t) {
+                    releaseShift = 0f;
+                }
                 reversing = true;
-                xp.log(Log.INFO, TAG, "ENGINE REVERSE-TO-OPEN " + pkg + " from "
+                xp.log(Log.INFO, TAG, "ENGINE REVERSE-TO-OPEN " + pkg + " shift=" + releaseShift + " from "
                         + animator.getCurrentRect().toShortString() + " -> " + full.toShortString());
                 animator.reverse(full, SpringPreset.OPEN);
                 return true;
@@ -625,6 +651,7 @@ public final class RectFSpringAnimHook {
 
         @Override
         public void onUpdate(RectSpringAnimator a, RectF rect, float progress) {
+            if (reversing && !takenOver) followShift(rect.width());
             pixelCurrentRect.set(rect);
             for (Object l : listeners(fOnUpdateListeners, anim)) {
                 invokeQuietly(mListenerOnUpdate, l, pixelCurrentRect, progress);
@@ -640,6 +667,7 @@ public final class RectFSpringAnimHook {
             final AnimEngine engine = AnimEngine.get();
             if (engine != null && !takenOver) engine.unregister(this, last, interruptedExternally);
             if (reversing && !takenOver) {
+                setShift(0f);
                 // ColorOS fi7: GestureState.setEndTarget(LAST_TASK, false). Done on landing (not at reverse
                 // start) so Pixel's launcher-state guard never sees LAST_TASK while the workspace is still
                 // animating home; the listeners below then settle the gesture via onSettledOnEndTarget →
@@ -693,6 +721,26 @@ public final class RectFSpringAnimHook {
                 }
             } catch (Throwable t) {
                 xp.log(Log.ERROR, TAG, "resume fallback failed", t);
+            }
+        }
+
+        /**
+         * ColorOS keeps the gesture shift in step with the window (i3.x0 reads it every frame). Pixel's shift
+         * stays frozen at the release value, so after landing Pixel redraws the window at that smaller size
+         * (visible shrink-then-grow). Map the window width back to a shift: release size → release shift,
+         * full window → 0. Written without notifying listeners so Pixel does not render the window twice.
+         */
+        private void followShift(float width) {
+            final float startW = animator.getStartWidth();
+            if (reverseFullWidth <= startW + 1f) return;
+            final float f = Math.max(0f, Math.min(1f, (reverseFullWidth - width) / (reverseFullWidth - startW)));
+            setShift(releaseShift * f);
+        }
+
+        private void setShift(float v) {
+            try {
+                fShiftValue.setFloat(fCurrentShift.get(handler), v);
+            } catch (Throwable ignored) {
             }
         }
 

@@ -473,3 +473,18 @@ Port: `RecentsAnimationController.setWillFinishToHome(false)` at reverse start (
 the shift at release never changes during the fly-home, so the flag is rewritten to true each frame.
 ColorOS `i3.x0(shift)` is the same rule (`qz8.o(shift > 0.15)`) but its shift follows the window, so it drops to
 false as the reverse reaches full size. Port: while reversing, `updateSysUiFlags` receives the spring's progress.
+
+## v0.5.8 — gesture shift follows the window; touches during a reverse are swallowed
+
+0.5.7 result: app comes back (`toHome=false willFinishToHome=false`, `Queuing TRANSIT_END_RECENTS_TRANSITION`) but
+(a) on landing the window first shrinks then grows to full; (b) a touch during the reverse made Pixel invalidate the
+gesture and finish it to HOME (`down touch for reverse` → `invalidateHandler` → `finishInner: toHome=true`).
+
+(a) Pixel's `mCurrentShift` (AnimatedFloat) stays at the release value during the fly-home; after landing the LAST_TASK
+path redraws the task at that shift (smaller), then Shell resets it to full. ColorOS keeps the shift in step with the
+window (`i3.x0` consumes it per frame). Port: during the reverse, `mCurrentShift.value` is written (no listener
+notification) as `releaseShift * (fullW − w)/(fullW − releaseW)`, and 0 on landing.
+(b) While a reverse is in flight the whole touch sequence on Pixel's `InputConsumerProxy` is swallowed.
+
+Still open (next): a new swipe during a reverse / during a launch must inherit the running window state
+(ColorOS `OplusBaseTouchInteractionService.onInputEvent` → `isInheritForReverseAnim`, `SWIPE_BREAK_LAUNCH`).
