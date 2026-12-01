@@ -11,6 +11,7 @@ import io.github.colorosanims.hooks.ParallelOpenHook;
 import io.github.colorosanims.hooks.QuickSwitchHook;
 import io.github.colorosanims.hooks.RectFSpringAnimHook;
 import io.github.colorosanims.hooks.SwipeBreakHook;
+import io.github.colorosanims.shell.RecentsFinishHook;
 import io.github.libxposed.api.XposedModule;
 
 /** LSPosed entry point (listed in {@code META-INF/xposed/java_init.list}). */
@@ -20,9 +21,22 @@ public final class ModuleMain extends XposedModule {
     static final String PIXEL_LAUNCHER = "com.google.android.apps.nexuslauncher";
 
     private boolean launcherHooked;
+    private boolean systemUiHooked;
+    static final String SYSTEMUI = "com.android.systemui";
 
     @Override
     public void onPackageReady(PackageReadyParam param) {
+        if (SYSTEMUI.equals(param.getPackageName()) && param.isFirstPackage()) {
+            if (systemUiHooked) return;
+            systemUiHooked = true;
+            log(Log.INFO, TAG, "SystemUI ready");
+            try {
+                new RecentsFinishHook(this, param.getClassLoader()).install();
+            } catch (Throwable t) {
+                log(Log.ERROR, TAG, "SystemUI recents finish hook failed", t);
+            }
+            return;
+        }
         if (!PIXEL_LAUNCHER.equals(param.getPackageName()) || !param.isFirstPackage()) return;
         if (launcherHooked) return;
         launcherHooked = true;

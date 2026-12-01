@@ -764,3 +764,18 @@ controller. Now the continuing gesture's targets are the non-app-mode targets (h
 old gesture's window animation. `resumeLastTask` is skipped for retired handlers.
 Seen separately (not parallel): swipe during a normal launch, recents #1539 merged into the QuickstepLaunch remote then
 ended 17 ms later by a `TaskFragmentComponent` CLOSE merge → handler invalidated. Pixel/Shell side, left for later.
+
+## v0.9.0 — first SystemUI (WM Shell) hook: finish-to-home after a merged launch
+
+Pixel SystemUIGoogle decompiled (`dec/sysui`, `mergeAnimation` re-decompiled with `--show-bad-code`).
+`RecentsTransitionHandler.mergeAnimation`: an OPEN during recents is merged — `TransitionUtil.newTarget` gives the
+appeared task a fresh leash above the others, it goes to `mOpeningTasks`, the launcher gets `onTasksAppeared`, and
+`mState = true`. `RecentsController.finishInner(toHome, …)`: `z5 = !toHome && !mWillFinishToHome && pausing && !mState`
+(return to pausing+opening tasks); `toHome && mOpeningSeparateHome` → reorder home; else → `cleanUpTasksOnFinish` only.
+So after a merged launch a finish-to-home never reorders home above B (B was moved to top by its launch): 0.8.4 log
+shows the next swipe landing on the dialer right after it was "closed home" — the "previous app opens" symptom.
+ColorOS passes B its own finish callback (`startParallelOpenAnim(…, IRemoteTransitionFinishedCallback)`), so B never
+depends on the recents finish there.
+Fix (`shell/RecentsFinishHook`, scope `com.android.systemui`): during `finishInner(toHome=true)`, if `mState` and
+`mOpeningTasks` non-empty, `cleanUpTasksOnFinish` additionally reorders `mRecentsTask` (home) to the top and hides the
+merged app surfaces — the same thing Shell's own `mOpeningSeparateHome` branch does.
