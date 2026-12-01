@@ -654,3 +654,22 @@ forth, no ym9 flight. ColorOS inherits the break spring's velocity too (`nj2.g` 
 the raw gesture rect from the first frame; ours lags. Release to home now keeps the break **position** (no jump) and
 takes the **finger fling** for the close velocity, exactly like a normal swipe home (`RectSpringAnimator.start`
 velocity mapping). Close log line now prints `fling=` and the inherited state.
+
+## v0.7.3 — ColorOS release velocity (F1) for every swipe-home spring; break target raw again
+
+User asked to drop the 0.7.1/0.7.2 workarounds and do it exactly like ColorOS. Findings:
+- ColorOS drag curve is the same Launcher3 structure as Pixel: `gesture/c.G0(displacement)` = displacement /
+  transitionDragLength with DEACCEL pull-back (Pixel `updateDisplacement`), `n97.a` = `addAppToOverviewAnim`
+  (fullScreenProgress 1→0, recentsViewScale), `gza.i` ≈ `TaskViewSimulator.apply`. At shift 0 both give the full
+  window, so the break target is the raw gesture rect on ColorOS too → 0.7.1 catch mapping reverted.
+- The real difference was the release: `SwipeToHomeAnimCreator` takes the position from
+  `connectFromPriorAnimIfNeeded` (break spring) and then **`cVar2.F1(spring, velocityPxPerMs)` → `nj2.C(...)`
+  overwrites the velocity** with the finger fling mapped through `VelocityParams` (`etb`, phone = `ym9.B..G`):
+  - `k = target.centerY / screenHeight` (`nj2.k`)
+  - x = clamp(vx · lerp(0.4, 0.6, k), lerp(9, 10, k)) px/ms
+  - yBase = clamp(vy · lerp(0.2, 0.6, k), lerp(6, 10, k)); y = yBase · lerp(0.2, 0.3, k)
+  - width = clamp(yBase · lerp(1.3, 1.5, 1 − k), 10)
+  - ratio = `nj2.o`: |Δaspect| · |width·1000 / Δwidth| capped 5, /1000, sign of width
+  - `nj2.C` ×1000 → per second; `hw2.r` = lerp with fallback to the upper bound, `hw2.z` = clamp |v|.
+  Ported as `physics/FlingVelocity`, used for **all** gesture closes (fresh swipe and caught window). Remote close
+  (back) unchanged. Note this also changes the plain swipe-home feel: far less upward y velocity, faster shrink.

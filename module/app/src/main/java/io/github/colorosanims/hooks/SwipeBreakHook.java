@@ -207,7 +207,6 @@ public final class SwipeBreakHook {
         // ColorOS break (t0.x = 1): the caught window is opaque from the first frame.
         from.alpha = 1f;
         final Break b = new Break(handler, tvs, params, pkg);
-        b.caught.set(from.rect);
         breaks.add(b);
         b.animator.startFollow(from, from.rect, SpringPreset.SWIPE_BREAK);
         xp.log(Log.INFO, TAG, "ENGINE SWIPE-BREAK " + pkg + ": gesture catches the window at " + from);
@@ -230,10 +229,6 @@ public final class SwipeBreakHook {
         final RectSpringAnimator animator = new RectSpringAnimator(this);
         boolean settlePending;
         private boolean done;
-        /** Window rect at the catch, and gesture rect → caught rect while the finger drags. */
-        final RectF caught = new RectF();
-        private Matrix catchMap;
-        private boolean released;
 
         Break(Object handler, Object tvs, Object params, String pkg) {
             this.handler = handler;
@@ -255,22 +250,7 @@ public final class SwipeBreakHook {
         void render(Object tvsObj, Object surfaceProps) throws Exception {
             final RectF target = new RectF((RectF) mGetCurrentRect.invoke(tvsObj));
             if (target.width() < 1f || target.height() < 1f) return;
-            // Pixel's gesture rect starts at the full window (shift 0) while the caught window is still small:
-            // chasing it made the window grow on with the open's momentum and the close started almost full
-            // screen. While the finger drags, the gesture rect is taken relative to where the window was caught
-            // (gesture start rect → caught rect); on release (end target chosen) the raw rect is the target again.
-            if (!released) {
-                if (springs.endTargetOf(handler) != null) {
-                    released = true;
-                    xp.log(Log.INFO, TAG, "ENGINE break " + pkg + ": released, following the gesture rect as is");
-                } else {
-                    if (catchMap == null) {
-                        catchMap = new Matrix();
-                        catchMap.setRectToRect(new RectF(target), caught, Matrix.ScaleToFit.FILL);
-                    }
-                    catchMap.mapRect(target);
-                }
-            }
+            // ColorOS applyScrollAndTransform: the gesture rect as is (gza.b()) is the spring target (nj2.G).
             animator.follow(target);
             final RectF cur = animator.getCurrentRect();
             // Crop the window to the spring's aspect around its center (as the open animation does), then map
