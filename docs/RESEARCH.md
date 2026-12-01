@@ -425,3 +425,20 @@ Port: `AnimEngine.interruptAll(pkg)` on every non-inheriting close start; Pixel 
 = displaced → stop in place, no LAST_TASK resume; Pixel's `endRunningWindowAnim` is only suppressed when it comes
 from the touch-down callback (`AbsSwipeUpHandler.lambda$new$*`), never from `invalidateHandler` /
 `onActivityRestartAttempt`.
+
+## v0.5.4 — diagnostics found the real killers of the reverse
+
+0.5.3-diag call chains (single tap during swipe-home):
+1. `RectFSpringAnim.end()` at touch-down comes from `ListenerView.onControllerInterceptTouchEvent → handleClose →
+   FloatingIconView.fastFinish → LauncherSwipeHandlerV2$3` — any touch while the floating icon flies fast-finishes it.
+2. The reverse was killed by `AbsSwipeUpHandler.onInvalidStateReached → reset → invalidateHandler → endRunningWindowAnim`.
+   Source: `AbsSwipeUpHandler.mStateListener.onStateTransitionComplete` — when the launcher reaches a state not in
+   `endTarget.allowedStates` it calls `recentsController.finish(false)` + `reset()`. With `LAST_TASK` set at reverse
+   start, the launcher finishing its NORMAL (home) transition was "invalid" → task resumed instantly mid-flight,
+   leash released → window snapped/disappeared. Not a new gesture.
+
+Fix (ColorOS sets LAST_TASK in its reverse-success path and never resets mid-reverse):
+- `setEndTarget(LAST_TASK, false)` moved to the moment the reversed spring lands (before Pixel's listeners run);
+- `onInvalidStateReached` suppressed while a reverse is in flight;
+- `fastFinish` from `FloatingIconView` ignored while the touch is armed for reverse (ColorOS icon surface consumes
+  the touch instead of fast-finishing).

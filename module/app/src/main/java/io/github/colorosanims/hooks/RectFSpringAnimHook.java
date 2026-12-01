@@ -218,6 +218,21 @@ public final class RectFSpringAnimHook {
             return chain.proceed();
         });
 
+        // Pixel's launcher-state guard (mStateListener → onInvalidStateReached) finishes the recents
+        // transition and resets the handler mid-flight; ColorOS has no such reset during a reverse.
+        for (Method m : handler.getDeclaredMethods()) {
+            if (!m.getName().equals("onInvalidStateReached")) continue;
+            xp.hook(m).intercept(chain -> {
+                final Driver d = driverFor(chain.getThisObject());
+                if (d != null && d.reversing && !d.ended) {
+                    xp.log(Log.INFO, TAG, "ENGINE suppress onInvalidStateReached(" + chain.getArg(0) + ", " + chain.getArg(1)
+                            + ") during reverse " + d.pkg);
+                    return null;
+                }
+                return chain.proceed();
+            });
+        }
+
         // (2) ColorOS ai7: a touch-down on the flying window / target icon only marks the gesture,
         //     so Pixel's touch-down callback must not cancel the window animation. The touch itself
         //     still reaches the launcher; the click decides (see onIconClick).
@@ -328,6 +343,14 @@ public final class RectFSpringAnimHook {
 
     static String id(Object o) {
         return o == null ? "null" : Integer.toHexString(System.identityHashCode(o));
+    }
+
+    /** Pixel's ListenerView touch → FloatingIconView.fastFinish → RectFSpringAnim.end(). */
+    private static boolean calledFromFastFinish() {
+        for (StackTraceElement e : new Throwable().getStackTrace()) {
+            if (e.getMethodName().equals("fastFinish") && e.getClassName().endsWith("FloatingIconView")) return true;
+        }
+        return false;
     }
 
     /** Pixel's touch-down callback is AbsSwipeUpHandler.lambda$new$N → endRunningWindowAnim. */
@@ -479,9 +502,6 @@ public final class RectFSpringAnimHook {
                 pendingPixelEnd = false;
                 final RectF full = fullWindowRect((Context) fHandlerContext.get(handler));
                 reversing = true;
-                // ColorOS fi7: GestureState.setEndTarget(LAST_TASK, false) — the gesture then finishes
-                // through its own state machine (onSettledOnEndTarget → STATE_RESUME_LAST_TASK).
-                mSetEndTarget.invoke(fGestureState.get(handler), lastTaskTarget, false);
                 xp.log(Log.INFO, TAG, "ENGINE REVERSE-TO-OPEN " + pkg + " from "
                         + animator.getCurrentRect().toShortString() + " -> " + full.toShortString());
                 animator.reverse(full, SpringPreset.OPEN);
@@ -539,6 +559,10 @@ public final class RectFSpringAnimHook {
         void pixelWantsEnd(String why, boolean cancel) {
             if (ended) return;
             xp.log(Log.INFO, TAG, "DIAG Pixel " + why + " on " + pkg + " handler=" + id(handler) + " reversing=" + reversing + " by " + who());
+            if (downForReverse && !reversing && calledFromFastFinish()) {
+                xp.log(Log.INFO, TAG, "ENGINE ignore fastFinish on " + pkg + ": touch armed for reverse");
+                return;
+            }
             if (reversing) {
                 // A new gesture / invalidation took the window: yield in place (ColorOS prior-client rule).
                 xp.log(Log.INFO, TAG, "ENGINE reverse " + pkg + " displaced by Pixel " + why + ", stopping in place");
@@ -578,6 +602,17 @@ public final class RectFSpringAnimHook {
             drivers.remove(anim);
             final AnimEngine engine = AnimEngine.get();
             if (engine != null && !takenOver) engine.unregister(this, last, interruptedExternally);
+            if (reversing && !takenOver) {
+                // ColorOS fi7: GestureState.setEndTarget(LAST_TASK, false). Done on landing (not at reverse
+                // start) so Pixel's launcher-state guard never sees LAST_TASK while the workspace is still
+                // animating home; the listeners below then settle the gesture via onSettledOnEndTarget →
+                // STATE_RESUME_LAST_TASK → resumeLastTask.
+                try {
+                    mSetEndTarget.invoke(fGestureState.get(handler), lastTaskTarget, false);
+                } catch (Throwable t) {
+                    xp.log(Log.ERROR, TAG, "setEndTarget(LAST_TASK) failed", t);
+                }
+            }
 
             release();
             for (Object l : listeners(fAnimatorListeners, anim)) {
