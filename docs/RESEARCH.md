@@ -599,3 +599,14 @@ Pixel's quick switch scrolls the whole recents strip with the window during any 
 User doesn't use quick switch → disabled: `AbsSwipeUpHandler.getRecentsViewDispatcher` → no-op consumer (no strip scroll
 from horizontal motion), `linkRecentsViewScroll` skipped (window not tied to strip scroll), `calculateEndTarget*`
 NEW_TASK → LAST_TASK. Gesture-bar swipe catching a flying window (ColorOS finger-driven spring) still TODO.
+
+## v0.6.5 — content springs vote for a high refresh rate
+
+0.6.4: quick switch off confirmed (reverse start rects no longer drift sideways). User: content scale springs look 60 fps.
+ColorOS: `FrameRateInterceptor` is empty in this build, `AnimBoostInterceptor` only calls the vendor booster
+(`LauncherBooster` "OSENSE_ACTION_LAUNCHER_OPEN/CLOSE_APP_ANIMATION"); the refresh rate comes from their system.
+Pixel (Android 15+ frame-rate voting): Workspace + Hotseat now `setRequestedFrameRate(REQUESTED_FRAME_RATE_CATEGORY_HIGH)`
+while the content springs run, `…_DEFAULT` after.
+
+Next (ColorOS bridge, `gesture/c.applyScrollAndTransform`): when a new gesture starts while a close/reverse spring is
+running (`isRectFSpringAnimRunning`), seed the new gesture's TaskViewSimulator from the spring's current rect + shift.

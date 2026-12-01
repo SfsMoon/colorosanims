@@ -121,6 +121,7 @@ public final class ContentEngine implements Choreographer.FrameCallback {
         if (!running) {
             running = true;
             lastFrameNanos = 0;
+            voteFrameRate(true);
             Choreographer.getInstance().postFrameCallback(this);
         }
     }
@@ -138,6 +139,7 @@ public final class ContentEngine implements Choreographer.FrameCallback {
             Choreographer.getInstance().postFrameCallback(this);
         } else {
             running = false;
+            voteFrameRate(false);
             finishIfAtRest();
         }
     }
@@ -153,7 +155,26 @@ public final class ContentEngine implements Choreographer.FrameCallback {
 
     private void stopLoop() {
         running = false;
+        voteFrameRate(false);
         Choreographer.getInstance().removeFrameCallback(this);
+    }
+
+    /**
+     * ColorOS gets 120 Hz from its own system during launcher animations (its FrameRateInterceptor is empty,
+     * AnimBoostInterceptor only asks the vendor booster). On Pixel the views must vote: without a vote a
+     * slowly changing scale lets the display drop to 60 Hz (Android 15+ frame-rate voting).
+     */
+    private void voteFrameRate(boolean high) {
+        final Object launcher = launcherRef.get();
+        if (launcher == null) return;
+        final float vote = high ? View.REQUESTED_FRAME_RATE_CATEGORY_HIGH : View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT;
+        for (View v : new View[]{view(launcher, fWorkspace), view(launcher, fHotseat)}) {
+            if (v == null) continue;
+            try {
+                v.setRequestedFrameRate(vote);
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     private void apply(boolean resetPivot) {
