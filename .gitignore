@@ -1,0 +1,4 @@
+# firmware images, extracted filesystems and decompiled code are never committed
+*.img
+*.img.part
+/work/
