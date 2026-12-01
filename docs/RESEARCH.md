@@ -528,3 +528,10 @@ original icon is hidden under the floating copy, so whether a click reaches `Ite
 ColorOS: the reverse click listener lives on the flying icon surface (`IconSurfaceSession.setOnClickListener(ci7)` →
 `zh7`), not on the original icon. Port: when `ListenerView → FloatingIconView.fastFinish` arrives for a touch armed
 on the window/icon, reverse right there; a later icon click is consumed as "already reversing".
+
+## ✅ Milestone: 0.5.12 confirmed on device
+
+User: "works just like ColorOS". Saved as `releases/ColorOSAnims-0.5.12.apk`. Interruption chain that works:
+open (o7a) ↔ swipe-home (ym9) ↔ tap on flying window/icon → reverse (ListenerView touch, ColorOS icon-surface click) →
+LAST_TASK + setWillFinishToHome(false) + shift follows window → Pixel's own state machine resumes the task;
+new swipe during reverse → handed to the new gesture; touches never kill a running close.
