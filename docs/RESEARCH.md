@@ -304,3 +304,23 @@ v0.2.0 `AppLaunchHook`:
   radius interpolated in screen space then divided by window scale, icon alpha = start × (1 − windowAlpha).
 - `AppLaunchAnimationRunner.onAnimationStart` deoptimized so direct calls hit the hooks.
 - Rotation launches, widgets and recents launches keep Pixel motion for now.
+
+## Module v0.3.0 (stage 3: reverse-to-open, ICON_CLICK)
+
+Pixel swipe-home completion: `AbsSwipeUpHandler.animateToProgressInternal` → `createWindowAnimationToHome`
+(adds `$10` window-to-home listener: recents cleanup + `onSwipeUpToHomeComplete`) → `$6`
+`onAnimationSuccess` → `GestureState.STATE_END_TARGET_ANIMATION_FINISHED` → finish recents to home.
+`SwipeUpAnimationLogic.SpringAnimationRunner.onUpdate` drives the workspace reveal with
+`mHomeAnim.setPlayFraction(progress)`, radius and window alpha by progress; `onCancel()` cleans the
+floating icon without the success path. `resumeLastTask()` = `recentsController.finish(toHome=false)`.
+
+Implementation:
+- `IconClickHook`: `ItemClickHandler.startAppShortcutOrInfoActivity` → if the tapped package's window is
+  still flying home (`GestureState.getRunningTask().getPackageName()`) and the recents controller is alive,
+  consume the tap (no activity start).
+- `RectFSpringAnimHook`: tracks `createWindowAnimationToHome` → handler; `RectSpringAnimator.reverse()`
+  switches every channel to `o7a`, keeps value **and velocity**, targets the full window
+  (`WindowManager.getMaximumWindowMetrics`). Progress is clamped at 0 so Pixel's workspace/radius/alpha
+  run backwards too. On landing: `resumeLastTask()`, then `OnUpdateListener.onCancel()` and
+  `onAnimationCancel/End` on animator listeners (no "arrived home" success callbacks).
+- Not yet: remote close (back button) merge, swipe during launch (break-launch), recents tap.
