@@ -307,8 +307,11 @@ public final class RectFSpringAnimHook {
             final Driver d = driverFor(chain.getThisObject());
             xp.log(Log.INFO, TAG, "DIAG endRunningWindowAnim handler=" + id(chain.getThisObject()) + " cancel=" + chain.getArg(0)
                     + " driver=" + (d != null) + " by " + who());
-            if (d != null && (d.reversing || d.downForReverse) && calledFromTouchDown()) {
-                xp.log(Log.INFO, TAG, "ENGINE keep window anim on touch-down (" + (d.reversing ? "reversing" : "down for reverse") + ")");
+            if (d != null && !d.ended && d.animator.isRunning() && calledFromTouchDown()) {
+                // ColorOS: a touch never ends the running window animation (i3.R); Pixel's touch-down
+                // callback does. Let the spring fly on; the touch itself still reaches the launcher.
+                xp.log(Log.INFO, TAG, "ENGINE keep window anim on touch-down (" + (d.reversing ? "reversing"
+                        : d.downForReverse ? "down for reverse" : "touch elsewhere") + ")");
                 return null;
             }
             return chain.proceed();
@@ -622,8 +625,9 @@ public final class RectFSpringAnimHook {
         void pixelWantsEnd(String why, boolean cancel) {
             if (ended) return;
             xp.log(Log.INFO, TAG, "DIAG Pixel " + why + " on " + pkg + " handler=" + id(handler) + " reversing=" + reversing + " by " + who());
-            if (downForReverse && !reversing && calledFromFastFinish()) {
-                xp.log(Log.INFO, TAG, "ENGINE ignore fastFinish on " + pkg + ": touch armed for reverse");
+            if (!reversing && animator.isRunning() && calledFromFastFinish()) {
+                // Pixel's ListenerView fast-finishes the floating icon on any touch; ColorOS lets it land.
+                xp.log(Log.INFO, TAG, "ENGINE ignore fastFinish on " + pkg + (downForReverse ? " (armed for reverse)" : " (touch elsewhere)"));
                 return;
             }
             if (reversing) {

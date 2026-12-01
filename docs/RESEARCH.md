@@ -488,3 +488,11 @@ notification) as `releaseShift * (fullW − w)/(fullW − releaseW)`, and 0 on l
 
 Still open (next): a new swipe during a reverse / during a launch must inherit the running window state
 (ColorOS `OplusBaseTouchInteractionService.onInputEvent` → `isInheritForReverseAnim`, `SWIPE_BREAK_LAUNCH`).
+
+## v0.5.9 — touches never kill a running close (like ColorOS / older Pixel)
+
+Pixel (Android 17) has two "any touch kills the fly-home" paths: `InputConsumerProxy` touch-down callback
+(`AbsSwipeUpHandler.lambda$new$3 → endRunningWindowAnim`) and `ListenerView → FloatingIconView.fastFinish`.
+ColorOS has neither (its touch predicate `i3.R` never ends the window animation). Both are now suppressed for every
+running close, not only for a touch armed for reverse; the touch itself still reaches the launcher.
+(User: older Pixel builds did not kill the animation on touch either.)
