@@ -90,6 +90,9 @@ public final class RectFSpringAnimHook {
     private final Map<Object, Boolean> swallowTouch = Collections.synchronizedMap(new WeakHashMap<>());
     /** Current TouchInteractionHandler touch sequence is kept away from Pixel's gesture detection. */
     private volatile boolean hideFromTis;
+    /** A touch on the gesture bar while a window flies home: held until it proves to be a swipe. */
+    private MotionEvent heldDown;
+    private float heldX, heldY;
     private Method mGetRunningTask, mResumeLastTask, mFinishToHome, mSetEndTarget;
     /** Handlers whose resumeLastTask() already ran (by Pixel or by us). */
     private final Map<Object, Boolean> resumedHandlers = new WeakHashMap<>();
@@ -267,11 +270,44 @@ public final class RectFSpringAnimHook {
                 final int a = ev.getActionMasked();
                 if (a == MotionEvent.ACTION_DOWN) {
                     hideFromTis = false;
+                    clearHeld();
                     final Driver d = flyingHomeOverIcon(ev.getRawX(), ev.getRawY());
                     if (d != null) {
                         hideFromTis = true;
                         xp.log(Log.INFO, TAG, "ENGINE tap on target icon of " + d.pkg + " kept from gesture detection");
+                    } else if (anyFlyingHome() != null) {
+                        // ColorOS: touching the gesture bar does not end the flying window. Hold the touch
+                        // until it moves past the slop: a tap is dropped (window keeps flying), a swipe is
+                        // replayed to Pixel as a new gesture that takes the window over.
+                        heldDown = MotionEvent.obtain(ev);
+                        heldX = ev.getRawX();
+                        heldY = ev.getRawY();
+                        return null;
                     }
+                }
+                if (heldDown != null) {
+                    if (a == MotionEvent.ACTION_MOVE) {
+                        final float slop = 8f * Resources.getSystem().getDisplayMetrics().density;
+                        if (Math.hypot(ev.getRawX() - heldX, ev.getRawY() - heldY) > slop) {
+                            final MotionEvent down = heldDown;
+                            heldDown = null;
+                            xp.log(Log.INFO, TAG, "ENGINE gesture-bar swipe during fly-home -> new gesture");
+                            try {
+                                xp.getInvoker(onInput).setType(io.github.libxposed.api.XposedInterface.Invoker.Type.ORIGIN)
+                                        .invoke(chain.getThisObject(), down);
+                            } finally {
+                                down.recycle();
+                            }
+                            return chain.proceed();
+                        }
+                        return null;
+                    }
+                    if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                        xp.log(Log.INFO, TAG, "ENGINE tap on gesture bar ignored, window keeps flying");
+                        clearHeld();
+                        return null;
+                    }
+                    return null;
                 }
                 if (hideFromTis) {
                     if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) hideFromTis = false;
@@ -289,13 +325,24 @@ public final class RectFSpringAnimHook {
         xp.hook(Reflect.method(handler, "onConsumerAboutToBeSwitched")).intercept(chain -> {
             final Driver d = driverFor(chain.getThisObject());
             final Object r = chain.proceed();
-            if (d != null && d.reversing && !d.ended) {
-                xp.log(Log.INFO, TAG, "ENGINE new gesture during reverse " + d.pkg + ": window handed to it at "
-                        + d.animator.getCurrentRect().toShortString());
+            if (d != null && !d.ended && d.animator.isRunning()) {
+                xp.log(Log.INFO, TAG, "ENGINE new gesture during " + (d.reversing ? "reverse " : "fly-home ") + d.pkg
+                        + ": window handed to it at " + d.animator.getCurrentRect().toShortString());
                 d.interrupt();
             }
             return r;
         });
+
+        // LAST_TASK has recentsAttachedToAppWindow=true (HOME false): Pixel would slide the neighbour task cards
+        // in next to the reversing window. ColorOS reverses a single window, so keep the strip detached.
+        for (Method m : handler.getDeclaredMethods()) {
+            if (!m.getName().equals("maybeUpdateRecentsAttachedState")) continue;
+            xp.hook(m).intercept(chain -> {
+                final Driver d = driverFor(chain.getThisObject());
+                if (d != null && d.reversing && !d.ended) return null;
+                return chain.proceed();
+            });
+        }
 
         // Pixel's launcher-state guard (mStateListener → onInvalidStateReached) finishes the recents
         // transition and resets the handler mid-flight; ColorOS has no such reset during a reverse.
@@ -402,6 +449,23 @@ public final class RectFSpringAnimHook {
         synchronized (drivers) {
             for (Driver d : drivers.values()) {
                 if (d.handler == handler && !d.ended) return d;
+            }
+        }
+        return null;
+    }
+
+    private void clearHeld() {
+        if (heldDown != null) {
+            heldDown.recycle();
+            heldDown = null;
+        }
+    }
+
+    /** Any gesture close still flying home (not reversing). */
+    private Driver anyFlyingHome() {
+        synchronized (drivers) {
+            for (Driver d : drivers.values()) {
+                if (d.handler != null && !d.ended && !d.reversing && d.animator.isRunning()) return d;
             }
         }
         return null;

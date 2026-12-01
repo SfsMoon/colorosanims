@@ -579,3 +579,15 @@ bar were gone. `ScalingWorkspaceRevealAnim` sets `hotseat.setAlpha(0)` and resto
 which also toggles VISIBLE/INVISIBLE; muting that animator (and an interrupted reveal skipping its end listener) left the
 hotseat alpha 0 / INVISIBLE. Our alpha is `View.transitionAlpha` (multiplied with Pixel's), so only Pixel's scale animators
 are muted now.
+
+## v0.6.3 — gesture-bar touch during fly-home, recents strip during reverse
+
+1. Touching the gesture bar while the window flies home made it "arrive instantly": TIS starts a new gesture →
+   old handler `onConsumerAboutToBeSwitched` → reset → `end()` → (after the 220 ms takeover wait) snap to the icon.
+   ColorOS: the new gesture inherits the running spring (`x52.inheritWindowStateFrom(prior)` + `setSpringConnectedFromPrior`,
+   `aa7.onInputEvent` continuePreviousGesture; `we7.g0..k0` are only flags). Port (step 1): TIS DOWN while a close flies is
+   held; UP before 8 dp slop = tap → dropped, window keeps flying; past the slop the held DOWN is replayed with the
+   ORIGIN invoker and the swipe becomes a new Pixel gesture, while our close stops in place (no snap).
+   Still TODO: seed the new gesture with the in-flight window (finger-driven spring like ColorOS).
+2. Neighbour task visible during a reverse: `GestureEndTarget.LAST_TASK.recentsAttachedToAppWindow = true` (HOME false),
+   so `maybeUpdateRecentsAttachedState` slid the recents strip next to the reversing window. Skipped while reversing.
