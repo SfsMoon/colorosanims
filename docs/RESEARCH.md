@@ -213,3 +213,44 @@ hooks/    Pixel Launcher entry points:
 Open question to verify on device: does Pixel's WM Shell actually offer `mergeAnimation` to the
 launcher remote for (a) open-while-closing and (b) recents-while-opening? → Shell transition protolog.
 If not, also hook WM Shell `Transitions` / `RemoteTransitionHandler` in SystemUI (LSPosed can).
+
+## Device evidence — WM Shell transitions log (Pixel 8 Pro, stock launcher)
+
+Captured with `WM_SHELL_TRANSITIONS` protolog while doing fast open→home→open and open→swipe.
+
+1. **Launch remote gets merge offers.** Pixel Launcher's launch remote is `debugName = QuickstepLaunch`:
+   ```
+   Transition (#84) ready while (#82) is still animating. Notify the animating transition in case they can be merged
+      Requesting merge (#84) into remote: RemoteTransition { … debugName = QuickstepLaunch … }
+   Received remote transition finished callback for (#82)      ← 1 ms later: Pixel just kills its anim
+   ```
+   → implementing `mergeAnimation` in our own remote is enough (launcher-side), same as ColorOS
+   `REMOTE_MERGE`.
+2. **Swipe-home is a recents transition owned by WM Shell (SystemUI)**
+   (`START_RECENTS_TRANSITION`, `RecentsTransitionHandler`). Tapping the icon while the window still
+   flies home produces:
+   ```
+   RecentsController.merge
+   W/RecentsTransitionHandler: Don't know how to merge this transition, recentsChanging=false
+   RecentsController.cancel: toHome=true … reason=didn't merge
+   ```
+   The recents controller is still alive during the fly-home animation (Pixel finishes it at the end).
+
+## ColorOS reverse sources (`com.oplus.animation.core.record.ReverseSource`)
+`ICON_CLICK`, `RECENTS_TASK_TAP`, `REMOTE_MERGE`.
+
+- `ICON_CLICK` (`zh7` → `tryReverseRecentAnim` in their swipe handler `ii7`): the launcher intercepts
+  the icon tap **itself, before starting any activity**. If a swipe-home animation for that task is still
+  running, it reverses the spring locally (`ReverseToOpenRequest`, source `ICON_CLICK`) and on success
+  (`fi7`) sets `GestureState.GestureEndTarget.LAST_TASK` → recents transition finishes with
+  `toHome=false` (return to app). **No new transition, no Shell merge** → avoids the
+  `Don't know how to merge` path entirely. Pure AOSP Quickstep mechanism ⇒ launcher-only.
+- `REMOTE_MERGE` (`LauncherAnimationRunner` + `MergeAnimDelegate`): for remote (non-gesture) close
+  anims, the incoming open transition is merged into the running remote.
+- Swipe during launch (`SWIPE_BREAK_LAUNCH`): Shell offers merge of the recents transition into the
+  running `QuickstepLaunch` remote; ColorOS finishes the launch remote but writes the current spring
+  state into the finish transaction (break param `y2c.a(transaction, leash)`) and seeds the gesture
+  handler with rect+velocity → no jump.
+
+**Conclusion:** all three interruption paths are launcher-side. SystemUI/WM Shell hooks are optional
+(edge cases, e.g. making `RecentsController.merge` accept TO_FRONT of the same task).
