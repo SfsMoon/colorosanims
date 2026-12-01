@@ -571,3 +571,11 @@ Pixel writers muted: content animator set replaced by an empty one (its reset ru
 Workspace/Hotseat scale/alpha ObjectAnimators retargeted to a detached dummy view. Launcher captured in `Launcher.onCreate`.
 Triggers: launch start → open; close start → close; reverse start → open; launch done / reverse landed → settle.
 Logs: `CONTENT …`.
+
+## v0.6.2 — don't mute Pixel's reveal alpha (it owns visibility)
+
+0.6.1 on device: content engine ran (`CONTENT launch … / close … / back to normal`), but after an open the hotseat + search
+bar were gone. `ScalingWorkspaceRevealAnim` sets `hotseat.setAlpha(0)` and restores it with `PendingAnimation.setViewAlpha`,
+which also toggles VISIBLE/INVISIBLE; muting that animator (and an interrupted reveal skipping its end listener) left the
+hotseat alpha 0 / INVISIBLE. Our alpha is `View.transitionAlpha` (multiplied with Pixel's), so only Pixel's scale animators
+are muted now.

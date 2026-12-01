@@ -23,8 +23,8 @@ import io.github.libxposed.api.XposedModule;
  *   <li>{@code QuickstepTransitionManager.getLauncherContentAnimator}: runs as usual (it pauses the page
  *       indicator, sets layers, builds its reset runnable) but its animator set is replaced by an empty one;
  *       Pixel's reset runnable is kept.</li>
- *   <li>{@code ScalingWorkspaceRevealAnim.getAnimators}: its Workspace/Hotseat scale & alpha animators are
- *       pointed at a detached dummy view; blur and the rest stay Pixel's.</li>
+ *   <li>{@code ScalingWorkspaceRevealAnim.getAnimators}: its Workspace/Hotseat scale animators are pointed
+ *       at a detached dummy view; alpha (which also drives visibility), blur and the rest stay Pixel's.</li>
  *   <li>The launcher instance is captured on {@code Launcher.onCreate} for the engine.</li>
  * </ul>
  */
@@ -68,8 +68,11 @@ public final class ContentAnimHook {
                 int n = 0;
                 for (ObjectAnimator oa : objectAnimators((AnimatorSet) r)) {
                     if (!isLauncherContent(oa.getTarget())) continue;
+                    // Only scale is ours. Pixel's alpha animators also drive view VISIBILITY (setViewAlpha:
+                    // alpha 0 → INVISIBLE, back to VISIBLE as it rises); muting them left the hotseat hidden.
+                    // Our alpha lives in View.transitionAlpha, which multiplies with theirs, so no conflict.
                     final String p = String.valueOf(oa.getPropertyName()).toLowerCase();
-                    if (p.contains("scale") || p.contains("alpha")) {
+                    if (p.contains("scale")) {
                         oa.setTarget(dummy);
                         n++;
                     }
