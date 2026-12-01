@@ -1,9 +1,13 @@
 package io.github.colorosanims.hooks;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.os.SystemClock;
 import android.util.Log;
+import android.view.View;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -11,27 +15,25 @@ import java.util.Collections;
 import java.util.Map;
 import java.util.WeakHashMap;
 
+import io.github.colorosanims.engine.AnimEngine;
+import io.github.colorosanims.engine.MotionState;
 import io.github.colorosanims.physics.RectSpringModel;
 import io.github.colorosanims.physics.SpringPreset;
 import io.github.libxposed.api.XposedModule;
 
 /**
- * App launch from a home-screen / hotseat / all-apps icon, ColorOS style.
+ * App launch from an icon, ColorOS engine style.
  *
  * <p>Pixel builds the launch in {@code QuickstepTransitionManager$AppLaunchAnimationRunner} as one
  * 500 ms LINEAR {@code ValueAnimator} feeding {@code QuickstepTransitionManager$7}
- * (a {@code MultiValueUpdateListener}) whose {@code FloatProp}s each map that progress through
- * their own interpolator. We keep the surrounding plumbing (floating icon, splash, taskbar, scrim,
- * launcher content animation, finish callbacks) but replace the motion itself:</p>
+ * (a {@code MultiValueUpdateListener}). We keep that plumbing (floating icon, splash, taskbar, scrim,
+ * workspace animation, finish callbacks) but own the motion: the animator's duration becomes the
+ * ColorOS spring's settle time and, before every frame, the geometry {@code FloatProp}s are overwritten
+ * with the spring state.</p>
  *
- * <ol>
- *   <li>When the listener is attached to its animator we build the ColorOS open spring
- *       ({@code o7a}) from the icon rect to the window bounds and set the animator duration to the
- *       springs' settle time.</li>
- *   <li>Before every {@code onUpdate} we evaluate the springs at the elapsed time and overwrite the
- *       geometry {@code FloatProp}s (offset, icon scale, window crop, corner radius, icon/window
- *       crossfade), so Google's interpolators never touch the geometry.</li>
- * </ol>
+ * <p>Interruption ({@link AnimEngine}): if a close of the same app is still on screen, the launch
+ * starts from that close's current rect and velocities instead of from the icon (ColorOS reverse /
+ * merge). The launch itself registers so a back-press can inherit it.</p>
  */
 public final class AppLaunchHook {
 
@@ -39,14 +41,15 @@ public final class AppLaunchHook {
     private static final String QTM = "com.android.launcher3.QuickstepTransitionManager";
     private static final String LISTENER = QTM + "$7";
     private static final String RUNNER = QTM + "$AppLaunchAnimationRunner";
+    private static final long STALE_FRAME_MS = 100;
 
     private final XposedModule xp;
     private final ClassLoader cl;
-    private final Map<Object, State> states = Collections.synchronizedMap(new WeakHashMap<>());
+    private final Map<Object, Launch> launches = Collections.synchronizedMap(new WeakHashMap<>());
 
     private Class<?> listenerCls;
     private Field fDx, fDy, fIconScale, fCropCx, fCropCy, fCropW, fCropH, fWindowRadius, fIconAlpha;
-    private Field fLauncherIconBounds, fDragLayerBounds, fWindowTargetBounds, fRotationChange;
+    private Field fLauncherIconBounds, fDragLayerBounds, fWindowTargetBounds, fRotationChange, fView;
     private Field fPropValue, fPropStart, fPropEnd;
 
     public AppLaunchHook(XposedModule xp, ClassLoader cl) {
@@ -72,25 +75,26 @@ public final class AppLaunchHook {
         fDragLayerBounds = Reflect.field(listenerCls, "val$dragLayerBounds");
         fWindowTargetBounds = Reflect.field(listenerCls, "val$windowTargetBounds");
         fRotationChange = Reflect.field(listenerCls, "val$rotationChange");
+        fView = Reflect.field(listenerCls, "val$v");
 
         final Class<?> prop = fDx.getType();
         fPropValue = Reflect.field(prop, "value");
         fPropStart = Reflect.field(prop, "startValue");
         fPropEnd = Reflect.field(prop, "endValue");
 
-        // 1) attach: build the spring model and stretch the animator to its settle time
+        // 1) attach: build the spring (possibly inheriting a running close) and stretch the animator
         final Method addUpdateListener = ValueAnimator.class.getDeclaredMethod(
                 "addUpdateListener", ValueAnimator.AnimatorUpdateListener.class);
         xp.hook(addUpdateListener).intercept(chain -> {
             final Object l = chain.getArg(0);
             if (listenerCls.isInstance(l)) {
                 try {
-                    final State s = createState(l);
-                    if (s != null) {
-                        states.put(l, s);
-                        ((ValueAnimator) chain.getThisObject()).setDuration(s.model.settleTimeMs());
-                        xp.log(Log.DEBUG, TAG, "launch " + s.model.preset() + " icon=" + s.iconScreen.toShortString()
-                                + " window=" + s.window.toShortString() + " T=" + s.model.settleTimeMs() + "ms");
+                    final ValueAnimator va = (ValueAnimator) chain.getThisObject();
+                    final Launch launch = createLaunch(l, va);
+                    if (launch != null) {
+                        launches.put(l, launch);
+                        va.setDuration(launch.model.settleTimeMs());
+                        va.addListener(launch);
                     }
                 } catch (Throwable t) {
                     xp.log(Log.ERROR, TAG, "launch setup failed, Pixel motion kept", t);
@@ -102,22 +106,21 @@ public final class AppLaunchHook {
         // 2) every frame: overwrite geometry props, then let Pixel render them
         final Method onUpdate = Reflect.method(listenerCls, "onUpdate", float.class, boolean.class);
         xp.hook(onUpdate).intercept(chain -> {
-            final State s = states.get(chain.getThisObject());
-            if (s != null) {
+            final Launch launch = launches.get(chain.getThisObject());
+            if (launch != null && !launch.detached) {
                 try {
                     final float percent = (Float) chain.getArg(0);
                     final boolean initial = (Boolean) chain.getArg(1);
-                    final long t = initial ? 0 : (long) (percent * s.model.settleTimeMs());
-                    applyFrame(chain.getThisObject(), s, t);
+                    final long t = initial ? 0 : (long) (percent * launch.model.settleTimeMs());
+                    launch.apply(chain.getThisObject(), t);
                 } catch (Throwable t) {
                     xp.log(Log.ERROR, TAG, "launch frame failed", t);
-                    states.remove(chain.getThisObject());
+                    launches.remove(chain.getThisObject());
                 }
             }
             return chain.proceed();
         });
 
-        // Make sure the direct calls inside the runner go through our hooks.
         try {
             final Class<?> runner = cl.loadClass(RUNNER);
             for (Method m : runner.getDeclaredMethods()) {
@@ -130,86 +133,182 @@ public final class AppLaunchHook {
         xp.log(Log.INFO, TAG, "App launch hooked");
     }
 
-    private State createState(Object l) throws Exception {
-        if (fRotationChange.getInt(l) != 0) return null; // let Pixel handle rotation launches
+    private Launch createLaunch(Object l, ValueAnimator va) throws Exception {
+        if (fRotationChange.getInt(l) != 0) return null; // rotation launches keep Pixel motion
 
         final RectF icon = (RectF) fLauncherIconBounds.get(l);
         final int[] dl = (int[]) fDragLayerBounds.get(l);
         final Rect window = (Rect) fWindowTargetBounds.get(l);
         if (icon == null || window == null || icon.isEmpty() || window.isEmpty()) return null;
 
-        final State s = new State();
+        final Launch s = new Launch(va, packageOf((View) fView.get(l)));
         s.iconSide = Math.max(1f, Math.min(icon.width(), icon.height()));
-        s.dragLayerX = dl != null ? dl[0] : 0;
-        s.dragLayerY = dl != null ? dl[1] : 0;
         s.iconScreen.set(icon);
-        s.iconScreen.offset(s.dragLayerX, s.dragLayerY);
+        s.iconScreen.offset(dl != null ? dl[0] : 0, dl != null ? dl[1] : 0);
         s.window.set(window);
 
-        // Start radius in screen px as Pixel would draw it at t=0 (prop value * window scale).
+        // Corner radius in screen px as Pixel draws it at t=0 (prop value × window scale) and at the end.
         final float startIconScale = fPropStart.getFloat(fIconScale.get(l));
         final float startCropW = fPropStart.getFloat(fCropW.get(l));
         final float startCropH = fPropStart.getFloat(fCropH.get(l));
         final float startScale = Math.min(1f, Math.max(
                 icon.width() * startIconScale / Math.max(1f, startCropW),
                 icon.height() * startIconScale / Math.max(1f, startCropH)));
-        s.radiusStartScreen = fPropStart.getFloat(fWindowRadius.get(l)) * startScale;
+        final float iconRadius = fPropStart.getFloat(fWindowRadius.get(l)) * startScale;
         s.radiusEndScreen = fPropEnd.getFloat(fWindowRadius.get(l));
         s.iconAlphaStart = fPropStart.getFloat(fIconAlpha.get(l));
 
-        s.model = new RectSpringModel(s.iconScreen, new RectF(window), 0f, 0f, SpringPreset.OPEN,
-                Tracking.ratioFor(s.iconScreen), 0f, 1f);
+        final AnimEngine engine = AnimEngine.get();
+        final MotionState inherited = engine != null ? engine.takeOver(s.pkg, AnimEngine.Kind.OPEN) : null;
+        final RectF windowF = new RectF(window);
+        if (inherited != null) {
+            s.model = new RectSpringModel(inherited, windowF, SpringPreset.OPEN, 1f);
+            s.startIconness = inherited.iconness;
+            s.radiusStartScreen = s.radiusEndScreen + (iconRadius - s.radiusEndScreen) * inherited.iconness;
+        } else {
+            s.model = new RectSpringModel(s.iconScreen, windowF, SpringPreset.OPEN,
+                    Tracking.ratioFor(s.iconScreen), 0f, 1f);
+            s.startIconness = 1f;
+            s.radiusStartScreen = iconRadius;
+        }
+        if (engine != null) engine.register(s);
+        xp.log(Log.DEBUG, TAG, "open " + s.pkg + " T=" + s.model.settleTimeMs() + "ms"
+                + (inherited != null ? " (inherited)" : " from icon " + s.iconScreen.toShortString()));
         return s;
     }
 
-    private void applyFrame(Object l, State s, long tMs) throws IllegalAccessException {
-        s.model.evaluate(tMs, s.frame);
-        final RectF r = s.frame.rect;
-        final float winW = s.window.width();
-        final float winH = s.window.height();
-
-        // Window crop with the aspect of the current rect, centered in the window (like Pixel's start crop).
-        final float ratio = r.height() / Math.max(1f, r.width());
-        float cropW, cropH;
-        if (ratio >= winH / winW) {
-            cropH = winH;
-            cropW = winH / ratio;
-        } else {
-            cropW = winW;
-            cropH = winW * ratio;
+    private static String packageOf(View v) {
+        if (v == null) return null;
+        final Object tag = v.getTag();
+        if (tag == null) return null;
+        try {
+            final Object pkg = Reflect.method(tag.getClass(), "getTargetPackage").invoke(tag);
+            return pkg instanceof String ? (String) pkg : null;
+        } catch (Throwable t) {
+            return null;
         }
-
-        // Pixel draws the window so that the crop fills the (scaled) icon rect; pick the icon scale
-        // that makes that rect exactly r.
-        final float iconScale = Math.min(r.width(), r.height()) / s.iconSide;
-        final float windowScale = Math.min(1f, s.iconSide * iconScale / Math.min(cropW, cropH));
-
-        final float radiusScreen = s.radiusStartScreen
-                + (s.radiusEndScreen - s.radiusStartScreen) * s.frame.radiusProgress;
-
-        set(l, fDx, r.centerX() - s.iconScreen.centerX());
-        set(l, fDy, r.centerY() - s.iconScreen.centerY());
-        set(l, fIconScale, iconScale);
-        set(l, fCropCx, s.window.centerX());
-        set(l, fCropCy, s.window.centerY());
-        set(l, fCropW, cropW);
-        set(l, fCropH, cropH);
-        set(l, fWindowRadius, radiusScreen / Math.max(0.001f, windowScale));
-        set(l, fIconAlpha, s.iconAlphaStart * (1f - s.frame.alpha));
     }
 
     private void set(Object listener, Field propField, float v) throws IllegalAccessException {
         fPropValue.setFloat(propField.get(listener), v);
     }
 
-    private static final class State {
+    /** One launch: spring model + engine handle + animator lifecycle listener. */
+    private final class Launch extends AnimatorListenerAdapter implements AnimEngine.Handle {
+        final ValueAnimator va;
+        final String pkg;
         RectSpringModel model;
         final RectSpringModel.Frame frame = new RectSpringModel.Frame();
         final RectF iconScreen = new RectF();
         final Rect window = new Rect();
         float iconSide;
-        int dragLayerX, dragLayerY;
-        float radiusStartScreen, radiusEndScreen;
+        float radiusStartScreen, radiusEndScreen, startIconness;
         float iconAlphaStart;
+
+        long lastT;
+        long lastFrameUptime;
+        /** Taken over by another animation: stop writing geometry. */
+        boolean detached;
+        private boolean unregistered;
+        private boolean cancelled;
+
+        Launch(ValueAnimator va, String pkg) {
+            this.va = va;
+            this.pkg = pkg;
+        }
+
+        void apply(Object l, long tMs) throws IllegalAccessException {
+            lastT = tMs;
+            lastFrameUptime = SystemClock.uptimeMillis();
+            model.evaluate(tMs, frame);
+            final RectF r = frame.rect;
+            final float winW = window.width();
+            final float winH = window.height();
+
+            // Window crop with the aspect of the current rect, centered in the window.
+            final float ratio = r.height() / Math.max(1f, r.width());
+            final float cropW, cropH;
+            if (ratio >= winH / winW) {
+                cropH = winH;
+                cropW = winH / ratio;
+            } else {
+                cropW = winW;
+                cropH = winW * ratio;
+            }
+            // Pixel draws the window so that the crop fills the scaled icon rect: pick the icon scale
+            // that makes that rect exactly r.
+            final float iconScale = Math.min(r.width(), r.height()) / iconSide;
+            final float windowScale = Math.min(1f, iconSide * iconScale / Math.min(cropW, cropH));
+            final float radiusScreen = radiusStartScreen + (radiusEndScreen - radiusStartScreen) * frame.radiusProgress;
+
+            set(l, fDx, r.centerX() - iconScreen.centerX());
+            set(l, fDy, r.centerY() - iconScreen.centerY());
+            set(l, fIconScale, iconScale);
+            set(l, fCropCx, window.centerX());
+            set(l, fCropCy, window.centerY());
+            set(l, fCropW, cropW);
+            set(l, fCropH, cropH);
+            set(l, fWindowRadius, radiusScreen / Math.max(0.001f, windowScale));
+            set(l, fIconAlpha, iconAlphaStart * (1f - frame.alpha));
+        }
+
+        // ---- AnimEngine.Handle
+
+        @Override public String pkg() { return pkg; }
+
+        @Override public AnimEngine.Kind kind() { return AnimEngine.Kind.OPEN; }
+
+        @Override
+        public boolean isActive() {
+            return !detached && !unregistered && lastT < model.settleTimeMs()
+                    && SystemClock.uptimeMillis() - lastFrameUptime < STALE_FRAME_MS;
+        }
+
+        @Override
+        public void snapshot(MotionState out) {
+            model.evaluate(lastT, frame);
+            out.rect.set(frame.rect);
+            out.vCenterX = frame.vCenterX;
+            out.vY = frame.vY;
+            out.vWidth = frame.vWidth;
+            out.vRatio = frame.vRatio;
+            out.trackRatio = model.trackRatio();
+            out.alpha = frame.alpha;
+            out.iconness = startIconness * (1f - Math.max(0f, Math.min(1f, frame.radiusProgress)));
+        }
+
+        @Override
+        public void interrupt() {
+            detached = true;
+            unregistered = true;
+            va.cancel();
+        }
+
+        @Override
+        public String describe() {
+            return model.preset() + " T=" + model.settleTimeMs() + "ms";
+        }
+
+        // ---- animator lifecycle
+
+        @Override
+        public void onAnimationCancel(Animator animation) {
+            cancelled = true;
+        }
+
+        @Override
+        public void onAnimationEnd(Animator animation) {
+            if (unregistered) return;
+            unregistered = true;
+            final AnimEngine engine = AnimEngine.get();
+            if (engine == null) return;
+            final boolean interrupted = cancelled || lastT < model.settleTimeMs();
+            MotionState last = null;
+            if (interrupted) {
+                last = new MotionState();
+                snapshot(last);
+            }
+            engine.unregister(this, last, interrupted);
+        }
     }
 }

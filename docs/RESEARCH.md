@@ -324,3 +324,32 @@ Implementation:
   run backwards too. On landing: `resumeLastTask()`, then `OnUpdateListener.onCancel()` and
   `onAnimationCancel/End` on animator listeners (no "arrived home" success callbacks).
 - Not yet: remote close (back button) merge, swipe during launch (break-launch), recents tap.
+
+## Why 0.3.0 reverse did nothing (device log)
+
+```
+10:35:58.149 start swipeHome/ym9 … (gesture)
+10:35:58.372 ShellRecents RecentsController.finishInner: toHome=true … reason=requested   ← Pixel finishes the gesture ~220 ms after release
+10:35:58.402 ActivityTaskManager START … com.google.android.dialer                        ← the tap is a plain new launch
+```
+Pixel finishes the recents transition to home long before the window animation ends (the leash keeps
+flying on its own until `setCanRelease(true)`), so "keep the gesture alive and resumeLastTask()" is
+impossible on stock Pixel. → Abandon Google's gesture state entirely.
+
+## Module v0.4.0 — ColorOS engine registry (interruption core)
+
+`engine/AnimEngine` ports the ColorOS `LauncherAnimEngine` + `AnimationRegistry` idea:
+- every open (`AppLaunchHook.Launch`) and close (`RectFSpringAnimHook.Driver`) registers with its app
+  package and a live `MotionState` (rect, per-channel velocity, tracking pivot, alpha, corner "iconness");
+- a new animation of the opposite kind for the same package calls `takeOver(pkg, kind)`: the running one
+  is interrupted and its state becomes the new spring's initial conditions (ColorOS break param);
+- if Pixel/Shell already killed it (early finish, merge request), its last state stays inheritable for 160 ms.
+
+Paths covered:
+- swipe home → tap icon while flying: new launch transition → open inherits the close (rect + velocity).
+- back/remote close → tap icon: same.
+- tap icon → back while opening: remote close inherits the open.
+Package sources: swipe = `GestureState.getRunningTask().getPackageName()`; remote close =
+`RemoteAnimationTarget(mode=CLOSING).taskInfo` captured in `QTM.createWallpaperOpenAnimations` and tagged
+on the `RectFSpringAnim` constructor; launch = `$7.val$v.getTag().getTargetPackage()`.
+All engine events log as `ENGINE …` (register / unregister / HANDOFF live|recent / no handoff / ended by Pixel).

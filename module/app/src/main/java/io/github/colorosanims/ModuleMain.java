@@ -3,8 +3,8 @@ package io.github.colorosanims;
 import android.util.Log;
 
 
+import io.github.colorosanims.engine.AnimEngine;
 import io.github.colorosanims.hooks.AppLaunchHook;
-import io.github.colorosanims.hooks.IconClickHook;
 import io.github.colorosanims.hooks.RectFSpringAnimHook;
 import io.github.libxposed.api.XposedModule;
 
@@ -25,20 +25,11 @@ public final class ModuleMain extends XposedModule {
         log(Log.INFO, TAG, "Pixel Launcher ready, framework " + getFrameworkName() + " "
                 + getFrameworkVersion() + " (API " + getApiVersion() + ")");
         final ClassLoader cl = param.getClassLoader();
-        RectFSpringAnimHook springs = null;
+        AnimEngine.init(this);
         try {
-            springs = new RectFSpringAnimHook(this, cl);
-            springs.install();
+            new RectFSpringAnimHook(this, cl).install();
         } catch (Throwable t) {
-            springs = null;
             log(Log.ERROR, TAG, "RectFSpringAnim hook failed", t);
-        }
-        if (springs != null) {
-            try {
-                new IconClickHook(this, cl, springs).install();
-            } catch (Throwable t) {
-                log(Log.ERROR, TAG, "Icon click hook failed", t);
-            }
         }
         try {
             new AppLaunchHook(this, cl).install();

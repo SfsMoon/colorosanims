@@ -6,6 +6,8 @@ import android.graphics.RectF;
 import android.os.Looper;
 import android.view.Choreographer;
 
+import io.github.colorosanims.engine.MotionState;
+
 /**
  * Port of the ColorOS {@code CustomRectFSpringAnim}: a window/icon rect driven by seven independent
  * springs instead of one progress value.
@@ -15,7 +17,7 @@ import android.view.Choreographer;
  *   <li>{@code y} — a tracked point at {@code trackRatio} of the rect height (0 = top, 0.5 = center)</li>
  *   <li>{@code width}</li>
  *   <li>{@code ratio} — aspect (height / width)</li>
- *   <li>{@code radius} — corner radius progress 0..1</li>
+ *   <li>{@code radius} — corner "iconness" 0 (window corners) .. 1 (icon corners)</li>
  *   <li>{@code alpha} — window alpha 1..0, starts after the preset delay</li>
  *   <li>{@code rotate} — reserved (rotation-aware transitions), idles at 0</li>
  * </ul>
@@ -29,8 +31,8 @@ public final class RectSpringAnimator implements Choreographer.FrameCallback {
         /** Called every frame with the current rect and the width-based progress (0 = start, 1 = target). */
         void onUpdate(RectSpringAnimator anim, RectF rect, float progress);
 
-        /** Called once when every channel is at rest, or after {@link #end()}. */
-        void onEnd(RectSpringAnimator anim, boolean finishedNaturally);
+        /** Called once when every channel is at rest ({@code natural}), or after {@link #end()} / {@link #stop()}. */
+        void onEnd(RectSpringAnimator anim, boolean natural);
     }
 
     private static final long MAX_FRAME_MS = 48;
@@ -50,8 +52,6 @@ public final class RectSpringAnimator implements Choreographer.FrameCallback {
     private final Listener listener;
     private SpringPreset preset;
     private float trackRatio = 0.5f;
-    /** Width that maps to progress 1 — the original target, unchanged by reverse(). */
-    private float progressEndWidth;
 
     private Choreographer choreographer;
     private long lastFrameNanos;
@@ -66,14 +66,35 @@ public final class RectSpringAnimator implements Choreographer.FrameCallback {
     }
 
     /**
-     * @param velocityPxPerS fling velocity of the window at release, px/s (may be zero)
+     * Fresh start.
+     *
+     * @param velocityPxPerS fling velocity of the window at release, px/s (may be null)
      */
     public void start(RectF from, RectF to, PointF velocityPxPerS, SpringPreset preset) {
+        final MotionState s = new MotionState();
+        s.rect.set(from);
+        s.trackRatio = trackRatio;
+        s.alpha = 1f;
+        s.iconness = 0f;
+        final float vx = velocityPxPerS != null ? velocityPxPerS.x : 0f;
+        final float vy = velocityPxPerS != null ? velocityPxPerS.y : 0f;
+        // Width inherits the vertical fling: flinging up shrinks the window faster.
+        final float startH = Math.max(1f, from.height());
+        final float progressVelocity = clamp(-vy / startH, 0f, 6f);
+        s.vCenterX = vx;
+        s.vY = vy;
+        s.vWidth = progressVelocity * (to.width() - from.width());
+        s.vRatio = 0f;
+        startFrom(s, to, preset);
+    }
+
+    /** Continues from an inherited state (ColorOS break param): same rect, same per-channel velocity. */
+    public void startFrom(MotionState s, RectF to, SpringPreset preset) {
         this.preset = preset;
-        startRect.set(from);
+        trackRatio = s.trackRatio;
+        startRect.set(s.rect);
         targetRect.set(to);
-        currentRect.set(from);
-        progressEndWidth = to.width();
+        currentRect.set(s.rect);
 
         final float scale = durationScale();
         apply(centerX, preset.centerX, scale);
@@ -84,26 +105,17 @@ public final class RectSpringAnimator implements Choreographer.FrameCallback {
         apply(alpha, preset.alpha, scale);
         apply(rotate, preset.rotate, scale);
 
-        final float vx = velocityPxPerS != null ? velocityPxPerS.x : 0f;
-        final float vy = velocityPxPerS != null ? velocityPxPerS.y : 0f;
-
-        // Width inherits the vertical fling: flinging up shrinks the window faster.
-        final float startH = Math.max(1f, from.height());
-        final float progressVelocity = clamp(-vy / startH, 0f, 6f);
-        final float widthVelocity = progressVelocity * (to.width() - from.width());
-
-        centerX.start(from.centerX(), to.centerX(), vx, 0);
-        y.start(trackedY(from), trackedY(to), vy, 0);
-        width.start(from.width(), to.width(), widthVelocity, 0);
-        ratio.start(aspect(from), aspect(to), 0f, 0);
-        radius.start(0f, 1f, 0f, 0);
-        alpha.start(1f, 0f, 0f, preset.alphaDelayMs);
+        centerX.start(s.rect.centerX(), to.centerX(), s.vCenterX, 0);
+        y.start(trackedY(s.rect), trackedY(to), s.vY, 0);
+        width.start(s.rect.width(), to.width(), s.vWidth, 0);
+        ratio.start(aspect(s.rect), aspect(to), s.vRatio, 0);
+        radius.start(s.iconness, 1f, 0f, 0);
+        alpha.start(s.alpha, 0f, 0f, preset.alphaDelayMs);
         rotate.start(0f, 0f, 0f, 0);
 
         running = true;
         if (scale == 0f) {
-            // Animations disabled in developer options: jump to the end.
-            end();
+            end(); // animations disabled in developer options
             return;
         }
         lastFrameNanos = 0;
@@ -115,32 +127,17 @@ public final class RectSpringAnimator implements Choreographer.FrameCallback {
         choreographer.postFrameCallback(this);
     }
 
-    /**
-     * ColorOS reverse-to-open: keep every channel's current value <b>and velocity</b>, switch to the
-     * given preset and send the rect to {@code to} (normally the full window). Corner radius goes
-     * back to the window radius and alpha back to opaque.
-     */
-    public void reverse(RectF to, SpringPreset newPreset) {
-        preset = newPreset;
-        final float scale = durationScale();
-        apply(centerX, newPreset.centerX, scale);
-        apply(y, newPreset.y, scale);
-        apply(width, newPreset.width, scale);
-        apply(ratio, newPreset.ratio, scale);
-        apply(radius, newPreset.radius, scale);
-        apply(alpha, newPreset.alpha, scale);
-        apply(rotate, newPreset.rotate, scale);
-        targetRect.set(to);
-        centerX.retarget(to.centerX());
-        y.retarget(trackedY(to));
-        width.retarget(to.width());
-        ratio.retarget(aspect(to));
-        radius.retarget(0f);
-        alpha.retarget(1f);
-        if (running && choreographer != null) {
-            choreographer.removeFrameCallback(this);
-            choreographer.postFrameCallback(this);
-        }
+    /** Current state for another animation to inherit. */
+    public void snapshot(MotionState out) {
+        computeRect();
+        out.rect.set(currentRect);
+        out.vCenterX = centerX.getVelocity();
+        out.vY = y.getVelocity();
+        out.vWidth = width.getVelocity();
+        out.vRatio = ratio.getVelocity();
+        out.trackRatio = trackRatio;
+        out.alpha = Math.max(0f, Math.min(1f, alpha.getValue()));
+        out.iconness = Math.max(0f, Math.min(1f, radius.getValue()));
     }
 
     /** New target for the position channels, velocity preserved (ColorOS {@code onTargetPositionChanged}). */
@@ -161,7 +158,7 @@ public final class RectSpringAnimator implements Choreographer.FrameCallback {
         finish(false);
     }
 
-    /** Stops without moving to the target. */
+    /** Stops where it is (no snap) and reports the end. */
     public void stop() {
         if (!running) return;
         finish(false);
@@ -203,11 +200,11 @@ public final class RectSpringAnimator implements Choreographer.FrameCallback {
     }
 
     /**
-     * Pixel-style scale progress: 0 at the start width, 1 at the original target width. Can overshoot
-     * past 1 (ColorOS bounce); never below 0, which is where a reversed animation ends up.
+     * Pixel-style scale progress: 0 at the start width, 1 at the target width. Can overshoot past 1
+     * (ColorOS bounce); never below 0.
      */
     public float progress() {
-        final float span = startRect.width() - progressEndWidth;
+        final float span = startRect.width() - targetRect.width();
         if (Math.abs(span) < 0.5f) return width.isRunning() ? 0f : 1f;
         return Math.max(0f, (startRect.width() - width.getValue()) / span);
     }
@@ -240,9 +237,7 @@ public final class RectSpringAnimator implements Choreographer.FrameCallback {
 
     public RectF getCurrentRect() { return currentRect; }
     public RectF getTargetRect() { return targetRect; }
-    public RectF getStartRect() { return startRect; }
-    public float getAlpha() { return alpha.getValue(); }
-    public float getRadiusProgress() { return radius.getValue(); }
     public boolean isRunning() { return running; }
     public SpringPreset getPreset() { return preset; }
+    public float getTrackRatio() { return trackRatio; }
 }
