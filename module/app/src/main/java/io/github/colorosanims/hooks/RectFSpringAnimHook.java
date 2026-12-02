@@ -10,6 +10,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.view.MotionEvent;
+import android.view.View;
 import android.view.WindowManager;
 
 import java.lang.reflect.Constructor;
@@ -426,8 +427,29 @@ public final class RectFSpringAnimHook {
                     // ColorOS arms the reverse on the ORIGINAL icon the window flies into (OplusFloatingIconView
                     // .prepareForRecentAnimReverse → mOriginalIcon → OplusBubbleTextView), not on the flying window: a
                     // tap anywhere else goes to whatever is under the finger (another icon → launch).
+                    if (!d.reversing && d.animator.isRunning()) d.findOriginalIcon(); // live bounds (content is scaling)
                     d.downForReverse = d.reversing || (d.animator.isRunning() && d.hitIcon(ev.getRawX(), ev.getRawY()));
-                    if (d.downForReverse) xp.log(Log.INFO, TAG, "ENGINE down touch for reverse " + d.pkg);
+                    d.downX = ev.getRawX();
+                    d.downY = ev.getRawY();
+                    if (d.downForReverse) xp.log(Log.INFO, TAG, "ENGINE down on the original icon of " + d.pkg + " (ai7): armed");
+                }
+            } else {
+                final Driver d = driverForProxy(proxyObj);
+                if (d != null && !d.ended && d.downForReverse && !d.reversing) {
+                    final int a = ev.getActionMasked();
+                    final float slop = android.view.ViewConfiguration.get((Context) fHandlerContext.get(d.handler)).getScaledTouchSlop();
+                    if (a == MotionEvent.ACTION_MOVE && Math.hypot(ev.getRawX() - d.downX, ev.getRawY() - d.downY) > slop) {
+                        d.downForReverse = false;
+                    } else if (a == MotionEvent.ACTION_CANCEL) {
+                        d.downForReverse = false;
+                    } else if (a == MotionEvent.ACTION_UP) {
+                        d.downForReverse = false;
+                        if (d.animator.isRunning() && d.hitIcon(ev.getRawX(), ev.getRawY())) {
+                            // ColorOS zh7: a CLICK on the original icon reverses the flying window.
+                            xp.log(Log.INFO, TAG, "ENGINE click on the original icon of " + d.pkg + " (zh7) -> reverse");
+                            d.tryReverse();
+                        }
+                    }
                 }
             }
             return chain.proceed();
@@ -519,7 +541,10 @@ public final class RectFSpringAnimHook {
     private Driver flyingHomeOverIcon(float x, float y) {
         synchronized (drivers) {
             for (Driver d : drivers.values()) {
-                if (d.handler != null && !d.ended && !d.reversing && d.animator.isRunning() && d.hitIcon(x, y)) return d;
+                if (d.handler != null && !d.ended && !d.reversing && d.animator.isRunning()) {
+                    d.findOriginalIcon();
+                    if (d.hitIcon(x, y)) return d;
+                }
             }
         }
         return null;
@@ -835,6 +860,9 @@ public final class RectFSpringAnimHook {
 
         boolean reversing;
         boolean downForReverse;
+        float downX, downY;
+        /** On-screen bounds of the original icon view the window flies into (ColorOS mOriginalIcon). */
+        final RectF iconBounds = new RectF();
         /** Launcher's recents input consumer, unregistered while this reverse flies. */
         private Object unregisteredConsumer;
         float releaseShift, reverseFullWidth;
@@ -856,10 +884,45 @@ public final class RectFSpringAnimHook {
         // ---- reverse (ColorOS ICON_CLICK)
 
         boolean hitIcon(float x, float y) {
-            final float slop = REVERSE_TOUCH_SLOP_DP * Resources.getSystem().getDisplayMetrics().density;
-            final RectF icon = new RectF(targetRef);
-            icon.inset(-slop, -slop);
-            return icon.contains(x, y);
+            if (iconBounds.isEmpty()) findOriginalIcon();
+            return iconBounds.contains(x, y);
+        }
+
+        /**
+         * ColorOS installs the reverse listeners on the original icon view itself (OplusBubbleTextView: icon + label +
+         * padding). Find Pixel's view for this app nearest to the animation target; fall back to the target rect.
+         */
+        void findOriginalIcon() {
+            iconBounds.set(targetRef);
+            final io.github.colorosanims.engine.ContentEngine ce = io.github.colorosanims.engine.ContentEngine.get();
+            if (ce == null || pkg == null) return;
+            View best = null;
+            float bestDist = Float.MAX_VALUE;
+            final int[] loc = new int[2];
+            final java.util.ArrayDeque<View> stack = new java.util.ArrayDeque<>();
+            for (View root : ce.contentRoots()) if (root != null) stack.push(root);
+            while (!stack.isEmpty()) {
+                final View v = stack.pop();
+                if (v instanceof android.view.ViewGroup) {
+                    final android.view.ViewGroup g = (android.view.ViewGroup) v;
+                    for (int i = 0; i < g.getChildCount(); i++) stack.push(g.getChildAt(i));
+                    continue;
+                }
+                if (v.getTag() == null || !pkg.equals(IconClickHook.targetPackage(v.getTag()))) continue;
+                v.getLocationOnScreen(loc);
+                final float cx = loc[0] + v.getWidth() * v.getScaleX() / 2f, cy = loc[1] + v.getHeight() * v.getScaleY() / 2f;
+                final float dist = (float) Math.hypot(cx - targetRef.centerX(), cy - targetRef.centerY());
+                if (dist < bestDist) {
+                    bestDist = dist;
+                    best = v;
+                }
+            }
+            if (best != null && bestDist < Math.max(targetRef.width(), targetRef.height())) {
+                best.getLocationOnScreen(loc);
+                iconBounds.set(loc[0], loc[1], loc[0] + best.getWidth() * best.getScaleX(), loc[1] + best.getHeight() * best.getScaleY());
+            }
+            xp.log(Log.INFO, TAG, "ENGINE original icon of " + pkg + ": " + iconBounds.toShortString()
+                    + (best != null ? " (" + best.getClass().getSimpleName() + ")" : " (target rect)"));
         }
 
         boolean hit(float x, float y) {
@@ -999,13 +1062,6 @@ public final class RectFSpringAnimHook {
                 return;
             }
             if (!reversing && animator.isRunning() && calledFromFastFinish()) {
-                if (downForReverse) {
-                    // ColorOS reverses from the click listener on the flying icon surface (ci7 → zh7), not from
-                    // the hidden original icon. Pixel's equivalent surface is the floating icon whose
-                    // ListenerView takes this touch — so this is the moment to reverse.
-                    xp.log(Log.INFO, TAG, "ENGINE touch on flying icon surface of " + pkg + " -> reverse");
-                    if (tryReverse()) return;
-                }
                 // Pixel's ListenerView fast-finishes the floating icon on any touch; ColorOS lets it land.
                 xp.log(Log.INFO, TAG, "ENGINE ignore fastFinish on " + pkg + (downForReverse ? " (armed, reverse refused)" : " (touch elsewhere)"));
                 return;

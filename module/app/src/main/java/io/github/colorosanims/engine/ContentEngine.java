@@ -69,6 +69,13 @@ public final class ContentEngine implements Choreographer.FrameCallback {
         }
     }
 
+    /** Workspace and Hotseat (for finding the icon a window flies into). */
+    public View[] contentRoots() {
+        final Object launcher = launcherRef.get();
+        if (launcher == null) return new View[0];
+        return new View[]{view(launcher, fHotseat), view(launcher, fWorkspace)};
+    }
+
     /** App opening (or a close reversing to open): content shrinks and fades away. */
     public void open(String why) {
         retarget(HIDDEN_SCALE, 0f, 420f, 1.0f, why);

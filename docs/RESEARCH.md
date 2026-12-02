@@ -791,3 +791,13 @@ original icon the window flies into: `hi7` → `IconSurfaceSession.prepareForRec
 0.5.12 we armed the reverse for a touch anywhere on the flying window (+24 dp) — early in the flight that is almost the
 whole screen. Now only the target icon rect (+24 dp) arms it; Pixel's `ListenerView.onControllerInterceptTouchEvent`
 returns false, so other touches reach what is under the finger (another icon → launch → parallel open).
+
+## v0.9.2 — reverse hitbox and trigger 1:1 with ColorOS
+
+User (0.9.1): a tap 1.5 rows above the icon still reversed. ColorOS: the reverse listeners live on the original icon
+view (`OplusBubbleTextView` — icon + label + padding), `ai7` only marks the DOWN (`we7.o0 = true`), the reverse runs from
+the click listener `zh7` (UP on the same view). Now: on every DOWN the original icon view is looked up live in Pixel's
+Hotseat/Workspace (view whose tag's target package is the closing app, nearest to the animation target; fallback the
+target rect) and its exact on-screen bounds are the hitbox; DOWN inside arms, a MOVE past the touch slop / CANCEL
+disarms, UP inside → reverse. Pixel's `ListenerView` fast-finish no longer reverses. Logs: `original icon of …`,
+`down on the original icon … armed`, `click on the original icon … -> reverse`.
