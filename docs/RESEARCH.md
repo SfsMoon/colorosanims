@@ -822,3 +822,11 @@ ColorOS, read first:
   radius from the width progress (`mapRange(progress, mStartRadius, mEndRadius)`). The close now feeds Pixel the radius
   channel (both ends set to `lerp(start, end, iconness)` before each update). Open already used it. Not portable:
   ColorOS smooth (superellipse) corners / `SmoothRoundedManager` weights — SurfaceControl only has circular radii.
+
+## v0.10.1 — keep Pixel's wallpaper blur
+
+0.10.0 log: Pixel's depth blur (90 px on the launcher window = the wallpaper blur behind apps, used by the user's Pixel
+Launcher Evolved setup) was forced to 0 for the whole close (`Applying blur: 0` every frame). Hook removed — the user
+keeps that blur. Content engine open/close/reverse/break all fired with blur + zoom; no errors. Visibility note: during
+an open the icons fade out (alpha → 0) on the same spring as the blur, and the wallpaper is covered by the growing app,
+so both effects mostly read on the close.

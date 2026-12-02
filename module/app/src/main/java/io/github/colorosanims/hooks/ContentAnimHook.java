@@ -97,15 +97,8 @@ public final class ContentAnimHook {
         } catch (Throwable t) {
             xp.log(Log.WARN, TAG, "CONTENT wallpaper zoom hook unavailable", t);
         }
-        // ColorOS blurs the icons during app open/close, not the wallpaper: Pixel's depth blur (backdrop blur behind
-        // the launcher window) is held at 0 while an app transition runs.
-        try {
-            final Class<?> depth = cl.loadClass("com.android.quickstep.util.BaseDepthControllerImpl");
-            final Method map = Reflect.method(depth, "mapDepthToBlur", float.class);
-            xp.hook(map).intercept(chain -> engine.isActive() ? 0f : chain.proceed());
-        } catch (Throwable t) {
-            xp.log(Log.WARN, TAG, "CONTENT depth blur hook unavailable", t);
-        }
+        // Not suppressed: Pixel's depth blur behind the launcher (the wallpaper blur Pixel Launcher Evolved users rely
+        // on). ColorOS has none in app transitions, but the user keeps it.
         xp.log(Log.INFO, TAG, "Launcher content engine hooked");
     }
 
