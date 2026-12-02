@@ -1,77 +1,116 @@
 package io.github.colorosanims.physics;
 
 /**
- * Spring parameters for one ColorOS animation scene (one {@code im4} table in OplusLauncher).
+ * Springs of one animation scene: ColorOS {@code im4} table (window channels) plus the launcher content springs
+ * the scene drives ({@code kn5.a} → {@code o7a.z / ym9.z / n7a.z}, wallpaper {@code app_launch / app_exit}).
  *
- * <p>Every pair is {@code {stiffness, dampingRatio}}. Index 0/1 of the ColorOS tables is the user
- * "animation speed" level ({@code AppLaunchAnimSpeedHandler.sSpeedLevel}); we ship level 0.</p>
- *
- * <p>Source: OnePlus 15 {@code CPH2747_17.0.1.201(EX01)}, {@code OplusLauncher.apk}. See
- * {@code docs/RESEARCH.md} for the obfuscated class each preset was read from.</p>
+ * <p>Immutable; built by {@link io.github.colorosanims.config.AnimConfig} from defaults or the user's config.</p>
  */
 public final class SpringPreset {
 
+    /** Every value the engine animates with its own spring. */
+    public enum Channel {
+        // window (ColorOS nj2 / CustomRectFSpringAnim$SpringChannel); minimum visible changes from nj2
+        CENTER_X("centerX", 0.1f, true),
+        Y("y", 1f, true),
+        WIDTH("width", 1f, true),
+        RATIO("ratio", 0.005f, true),
+        RADIUS("radius", 0.002f, true),
+        ALPHA("alpha", 0.05f, true),
+        ROTATE("rotate", 0.05f, true),
+        // launcher (ColorOS LauncherContentAnimManager / OplusDepthController)
+        CONTENT_SCALE("contentScale", 0.0005f, false),
+        CONTENT_ALPHA("contentAlpha", 0.002f, false),
+        ICON_BLUR("iconBlur", 0.002f, false),
+        WALLPAPER_ZOOM("wallpaperZoom", 0.0005f, false);
+
+        public final String key;
+        public final float defaultMinVisibleChange;
+        public final boolean window;
+
+        Channel(String key, float defaultMinVisibleChange, boolean window) {
+            this.key = key;
+            this.defaultMinVisibleChange = defaultMinVisibleChange;
+            this.window = window;
+        }
+    }
+
+    /** Where the window alpha comes from. */
+    public enum WindowAlphaMode {
+        /** ColorOS {@code nf8.a}: linear window over the spring progress. */
+        PROGRESS,
+        /** The scene's own alpha spring channel (ColorOS uses it for widgets). */
+        CHANNEL,
+        /** Window stays opaque. */
+        OPAQUE
+    }
+
+    /** Floating icon under the window. */
+    public enum IconAlphaMode {
+        /** ColorOS {@code ko4.f}: the icon surface stays opaque under the window. */
+        OPAQUE,
+        /** Icon = 1 − window alpha (Pixel-like see-through cross-fade). */
+        FOLLOW_WINDOW
+    }
+
+    /** One spring: stiffness, damping ratio, start delay, rest threshold. */
+    public static final class ChannelSpec {
+        public final float stiffness;
+        public final float damping;
+        public final long delayMs;
+        public final float minVisibleChange;
+
+        public ChannelSpec(float stiffness, float damping, long delayMs, float minVisibleChange) {
+            this.stiffness = stiffness;
+            this.damping = damping;
+            this.delayMs = delayMs;
+            this.minVisibleChange = minVisibleChange;
+        }
+
+        public ChannelSpec with(float stiffness, float damping, long delayMs) {
+            return new ChannelSpec(stiffness, damping, delayMs, minVisibleChange);
+        }
+
+        @Override
+        public String toString() {
+            return stiffness + "/" + damping + (delayMs > 0 ? "+" + delayMs + "ms" : "");
+        }
+    }
+
     public final String name;
-    public final float[] centerX;
-    public final float[] y;
-    public final float[] width;
-    public final float[] ratio;
-    public final float[] radius;
-    public final float[] alpha;
-    public final float[] rotate;
-    /** Start delay of the alpha channel, ms. */
-    public final long alphaDelayMs;
-    /**
-     * Window alpha window of the scene ({@code nf8.a}: {@code o7a.x} open, {@code ym9.H} swipe home, {@code n7a.x}
-     * remote close): the window fades linearly while the (open) progress or the (close) remaining progress crosses
-     * it. {@code null}: the window stays opaque.
-     */
-    public final float[] windowAlpha;
-    /** {@code true} for scenes whose window alpha follows the open progress ({@code nf8.a(…, true, …)}). */
+    /** Window alpha follows the open progress ({@code nf8.a(…, true, …)}); otherwise the remaining close progress. */
     public final boolean opening;
+    private final ChannelSpec[] channels;
+    public final WindowAlphaMode windowAlphaMode;
+    /** {lo, hi} window of {@link WindowAlphaMode#PROGRESS}. */
+    public final float[] windowAlpha;
+    public final IconAlphaMode iconAlphaMode;
 
-    private SpringPreset(String name, float[] centerX, float[] y, float[] width, float[] ratio,
-                         float[] radius, float[] alpha, float[] rotate, long alphaDelayMs, float[] windowAlpha,
-                         boolean opening) {
+    public SpringPreset(String name, boolean opening, ChannelSpec[] channels, WindowAlphaMode windowAlphaMode,
+                        float[] windowAlpha, IconAlphaMode iconAlphaMode) {
+        if (channels.length != Channel.values().length) throw new IllegalArgumentException("channels");
         this.name = name;
-        this.centerX = centerX;
-        this.y = y;
-        this.width = width;
-        this.ratio = ratio;
-        this.radius = radius;
-        this.alpha = alpha;
-        this.rotate = rotate;
-        this.alphaDelayMs = alphaDelayMs;
-        this.windowAlpha = windowAlpha;
         this.opening = opening;
+        this.channels = channels.clone();
+        this.windowAlphaMode = windowAlphaMode;
+        this.windowAlpha = windowAlpha == null ? null : windowAlpha.clone();
+        this.iconAlphaMode = iconAlphaMode;
     }
 
-    private static float[] p(float stiffness, float damping) {
-        return new float[]{stiffness, damping};
+    public ChannelSpec get(Channel c) {
+        return channels[c.ordinal()];
     }
 
-    /** App launch (LAUNCH_FROM_HOME and other open types) — {@code o7a}. Slightly over-damped, no bounce. */
-    public static final SpringPreset OPEN = new SpringPreset("open/o7a",
-            p(420f, 1.04f), p(420f, 1.04f), p(420f, 1.04f), p(420f, 1.04f),
-            p(400f, 1.0f), p(2000f, 1.0f), p(550f, 1.0f), 20, new float[]{0.2f, 0.5f}, true);
+    /** Copy with every channel changed by {@code f}. */
+    public SpringPreset map(java.util.function.BiFunction<Channel, ChannelSpec, ChannelSpec> f) {
+        final ChannelSpec[] out = new ChannelSpec[channels.length];
+        for (Channel c : Channel.values()) out[c.ordinal()] = f.apply(c, channels[c.ordinal()]);
+        return new SpringPreset(name, opening, out, windowAlphaMode, windowAlpha, iconAlphaMode);
+    }
 
-    /** Gesture swipe to home (SWIPE_TO_HOME on phones) — {@code ym9}. Under-damped: the ColorOS bounce. */
-    public static final SpringPreset SWIPE_TO_HOME = new SpringPreset("swipeHome/ym9",
-            p(200f, 0.82f), p(200f, 0.80f), p(200f, 0.82f), p(200f, 0.82f),
-            p(400f, 1.0f), p(1000f, 1.0f), p(550f, 1.0f), 20, new float[]{0.3f, 0.6f}, false);
-
-    /** Non-gesture close to home (REMOTE_CLOSE_TO_HOME, back/predictive back) — {@code n7a}. */
-    public static final SpringPreset REMOTE_CLOSE = new SpringPreset("remoteClose/n7a",
-            p(250f, 0.84f), p(250f, 0.84f), p(250f, 0.84f), p(250f, 0.84f),
-            p(400f, 1.0f), p(3000f, 1.0f), p(550f, 1.0f), 110, new float[]{0.1f, 0.4f}, false);
-
-    /**
-     * A new swipe catching an opening (or reversed) window — SWIPE_BREAK_LAUNCH, {@code p7a}: every channel
-     * critically damped at 400, so the window chases the finger without overshoot.
-     */
-    public static final SpringPreset SWIPE_BREAK = new SpringPreset("swipeBreak/p7a",
-            p(400f, 1.0f), p(400f, 1.0f), p(400f, 1.0f), p(400f, 1.0f),
-            p(400f, 1.0f), p(400f, 1.0f), p(550f, 1.0f), 0, null, true);
+    public ChannelSpec[] channels() {
+        return channels.clone();
+    }
 
     @Override
     public String toString() {

@@ -16,10 +16,13 @@ public final class WindowAlpha {
      * ColorOS {@code nf8.a(surfaceParams, opening, 1)}.
      *
      * @param preset   scene (its {@link SpringPreset#windowAlpha} window); {@code null} or no window → opaque
-     * @param progress the spring's width progress, 0 at the start rect, 1 at the target ({@code nj2.z0})
+     * @param progress     the spring's width progress, 0 at the start rect, 1 at the target ({@code nj2.z0})
+     * @param channelAlpha the scene's alpha channel value, used by {@link SpringPreset.WindowAlphaMode#CHANNEL}
      */
-    public static float window(SpringPreset preset, float progress) {
-        if (preset == null || preset.windowAlpha == null) return 1f;
+    public static float window(SpringPreset preset, float progress, float channelAlpha) {
+        if (preset == null) return 1f;
+        if (preset.windowAlphaMode == SpringPreset.WindowAlphaMode.CHANNEL) return clamp01(channelAlpha);
+        if (preset.windowAlphaMode == SpringPreset.WindowAlphaMode.OPAQUE || preset.windowAlpha == null) return 1f;
         final float p = clamp01(progress);
         final float b = preset.opening ? p : 1f - p;
         final float lo = preset.windowAlpha[0], hi = preset.windowAlpha[1];
@@ -30,7 +33,8 @@ public final class WindowAlpha {
      * ColorOS {@code ko4.f}: the icon surface stays opaque under the window; only an open continued from a break param
      * ({@code ch7}: {@code y2c.m}) hides it once the window is more than 15 % opaque.
      */
-    public static float icon(boolean opening, boolean merged, float windowAlpha) {
+    public static float icon(SpringPreset preset, boolean opening, boolean merged, float windowAlpha) {
+        if (preset != null && preset.iconAlphaMode == SpringPreset.IconAlphaMode.FOLLOW_WINDOW) return 1f - windowAlpha;
         if (opening && merged) return windowAlpha <= OPEN_ICON_CUT ? 1f : 0f;
         return 1f;
     }

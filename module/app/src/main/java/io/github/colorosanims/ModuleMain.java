@@ -46,6 +46,7 @@ public final class ModuleMain extends XposedModule {
                 + getFrameworkVersion() + " (API " + getApiVersion() + ")");
         final ClassLoader cl = param.getClassLoader();
         AnimEngine.init(this);
+        new ConfigStore(this).install();
         try {
             new AlphaHook(this, cl).install();
         } catch (Throwable t) {

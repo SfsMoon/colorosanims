@@ -25,6 +25,7 @@ import java.util.Set;
 import java.util.Map;
 import java.util.WeakHashMap;
 
+import io.github.colorosanims.config.AnimConfig;
 import io.github.colorosanims.engine.AnimEngine;
 import io.github.colorosanims.engine.MotionState;
 import io.github.colorosanims.physics.FlingVelocity;
@@ -766,12 +767,13 @@ public final class RectFSpringAnimHook {
 
         final Object handler = animHandlers.get(anim);
         final boolean gesture = handler != null; // created by AbsSwipeUpHandler.createWindowAnimationToHome
-        final SpringPreset preset = gesture ? SpringPreset.SWIPE_TO_HOME : SpringPreset.REMOTE_CLOSE;
+        final AnimConfig cfg = AnimConfig.get();
+        final SpringPreset preset = cfg.scene(gesture ? AnimConfig.Scene.SWIPE_HOME : AnimConfig.Scene.REMOTE_CLOSE);
         final String pkg = gesture ? gesturePackage(handler) : animPackages.get(anim);
 
         final RectF start = new RectF((RectF) fStartRect.get(anim));
         final RectF target = (RectF) fTargetRect.get(anim);
-        final Driver d = new Driver(anim, target, pkg, handler);
+        final Driver d = new Driver(anim, target, pkg, handler, preset);
         drivers.put(anim, d);
 
         mSetCanRelease.invoke(anim, false);
@@ -802,7 +804,7 @@ public final class RectFSpringAnimHook {
                 s.iconness = 0f;
             }
             s.preset = preset;
-            FlingVelocity.apply(velocityPxPerMs, s.rect, target, screenHeight(handler), s);
+            FlingVelocity.apply(velocityPxPerMs, s.rect, target, screenHeight(handler), cfg.fling, s);
             d.animator.startFrom(s, target, preset);
         } else if (inherited != null) {
             // ColorOS reverses the interrupted open (ReverseSource): its window keeps fading by the open's nf8.a window
@@ -816,7 +818,7 @@ public final class RectFSpringAnimHook {
             d.animator.start(start, target, v, preset);
         }
         final io.github.colorosanims.engine.ContentEngine content = io.github.colorosanims.engine.ContentEngine.get();
-        if (content != null) content.close("close " + preset + " " + pkg);
+        if (content != null) content.close("close " + preset + " " + pkg, preset);
         if (engine != null) {
             if (inherited == null) engine.interruptAll(pkg, d);
             engine.register(d);
@@ -957,7 +959,12 @@ public final class RectFSpringAnimHook {
         private boolean pendingPixelEnd;
         private boolean pendingCancel;
 
-        Driver(Object anim, RectF targetRef, String pkg, Object handler) throws IllegalAccessException {
+        /** Close springs this driver started with (its window-alpha scene, also while reversing). */
+        final SpringPreset closeScene;
+
+        Driver(Object anim, RectF targetRef, String pkg, Object handler, SpringPreset closeScene)
+                throws IllegalAccessException {
+            this.closeScene = closeScene;
             this.anim = anim;
             this.targetRef = targetRef;
             this.pkg = pkg;
@@ -1035,6 +1042,7 @@ public final class RectFSpringAnimHook {
 
         boolean tryReverse() {
             if (handler == null || reversing || ended || !animator.isRunning()) return false;
+            if (!AnimConfig.get().behavior.reverseOnTap) return false;
             try {
                 if (fRecentsController.get(handler) == null || fAnimationCanceled.getBoolean(handler)) {
                     xp.log(Log.INFO, TAG, "ENGINE reverse " + pkg + " impossible: gesture already finished");
@@ -1074,9 +1082,10 @@ public final class RectFSpringAnimHook {
                 reversing = true;
                 xp.log(Log.INFO, TAG, "ENGINE REVERSE-TO-OPEN " + pkg + " shift=" + releaseShift + " from "
                         + animator.getCurrentRect().toShortString() + " -> " + full.toShortString());
-                animator.reverse(full, SpringPreset.OPEN);
+                final SpringPreset reverseScene = AnimConfig.get().scene(AnimConfig.Scene.REVERSE);
+                animator.reverse(full, reverseScene);
                 final io.github.colorosanims.engine.ContentEngine content = io.github.colorosanims.engine.ContentEngine.get();
-                if (content != null) content.open("reverse " + pkg);
+                if (content != null) content.open("reverse " + pkg, reverseScene);
                 return true;
             } catch (Throwable t) {
                 xp.log(Log.ERROR, TAG, "reverse failed", t);
@@ -1097,7 +1106,7 @@ public final class RectFSpringAnimHook {
         public void snapshot(MotionState out) {
             animator.snapshot(out);
             // A tap-reverse keeps the close listener (and its alpha scene) on the close progress scale.
-            if (reversing) out.preset = closePreset();
+            if (reversing) out.preset = closeScene;
         }
 
         @Override
@@ -1172,6 +1181,7 @@ public final class RectFSpringAnimHook {
             if (reversing && !takenOver) followShift(rect.width());
             pixelCurrentRect.set(rect);
             final float windowAlpha = windowAlpha(rect.width());
+            final SpringPreset alphaScene = reversedPreset != null ? reversedPreset : closeScene;
             for (Object l : listeners(fOnUpdateListeners, anim)) {
                 final Runner runner = runnerOf(l);
                 if (runner == null) {
@@ -1180,7 +1190,7 @@ public final class RectFSpringAnimHook {
                 }
                 runner.radiusFromChannel(l, a.radius.getValue());
                 // ColorOS ko4.f: the icon surface under a closing (or reversing) window stays opaque.
-                AlphaHook.ICON.set(WindowAlpha.icon(false, false, windowAlpha));
+                AlphaHook.ICON.set(WindowAlpha.icon(alphaScene, false, false, windowAlpha));
                 if (runner.home) AlphaHook.HOME_ALPHA.set(windowAlpha);
                 else AlphaHook.REMOTE.set(new AlphaHook.Remote(runner.closingLeashes(l), windowAlpha));
                 try {
@@ -1200,7 +1210,7 @@ public final class RectFSpringAnimHook {
         private float reversedA0, reversedFromWidth, reversedToWidth;
 
         void reverseAlphaFrom(MotionState inherited, float targetWidth) {
-            if (inherited.preset == null || inherited.preset.windowAlpha == null || !inherited.preset.opening) return;
+            if (inherited.preset == null || !inherited.preset.opening) return;
             reversedPreset = inherited.preset;
             reversedA0 = inherited.progress;
             reversedFromWidth = inherited.rect.width();
@@ -1208,17 +1218,13 @@ public final class RectFSpringAnimHook {
         }
 
         private float windowAlpha(float width) {
+            final float channel = animator.alpha.getValue();
             if (reversedPreset != null) {
                 return WindowAlpha.window(reversedPreset,
-                        WindowAlpha.reversedProgress(reversedA0, width, reversedFromWidth, reversedToWidth));
+                        WindowAlpha.reversedProgress(reversedA0, width, reversedFromWidth, reversedToWidth), channel);
             }
             // A tap-reverse keeps the close listener and its progress scale (ColorOS ej2 / hj2 D0).
-            return WindowAlpha.window(animator.getPreset() == SpringPreset.OPEN ? closePreset() : animator.getPreset(),
-                    animator.progress());
-        }
-
-        private SpringPreset closePreset() {
-            return handler != null ? SpringPreset.SWIPE_TO_HOME : SpringPreset.REMOTE_CLOSE;
+            return WindowAlpha.window(closeScene, animator.progress(), channel);
         }
 
         @Override

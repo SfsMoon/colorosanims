@@ -893,3 +893,27 @@ The broken drawer blur in that log was this accidental all-apps opening on top o
 Other findings: "animation skips" during very fast open → swipe = Shell `Don't know how to merge this transition`
 → `onRecentsAnimationCanceled` (Shell limit, unchanged). The engine registry leaked launch handles whose animator was
 cancelled before it ran (dozens of `DISPLACE OPEN` at once); handles inactive for 2 s are now dropped on register.
+
+## v0.12.0 — configurable engine (groundwork for the animation editor)
+
+Every number the engine animates with now comes from one immutable `config.AnimConfig`, swapped live from LSPosed
+remote preferences (`getRemotePreferences("anim")`, key `config`, JSON) by `ConfigStore`. Animations read their scene
+once at start; a change applies from the next animation, no restart.
+
+- **Scenes** (`AnimConfig.Scene`): open, swipeHome, remoteClose, reverse, swipeBreak, parallelOpen. Reverse and
+  parallel open used the open preset; they are separate scenes now (defaults = o7a).
+- **Channels per scene** (`SpringPreset.Channel`): the 7 window channels of `nj2` + 4 launcher channels — content
+  scale, content alpha, icon blur, wallpaper zoom. ColorOS drives scale/alpha/blur with one spring (`kn5.a` →
+  `o7a.z` / `ym9.z` / `n7a.z`, phone path; `zqb.g` `.y` is the fi.b()/tablet path, `zqb.e` `.A` another surface);
+  they share defaults but can be split. Each channel: stiffness, damping, start delay, rest threshold.
+- **Window / icon alpha modes**: PROGRESS (nf8.a, default), CHANNEL (the alpha spring, ColorOS widget path), OPAQUE;
+  icon OPAQUE (ko4.f, default) or FOLLOW_WINDOW (Pixel-like see-through).
+- **Fling** (etb VelocityParams), **content** (hidden scale 0.9, alpha 0, blur 80 px, wallpaper zoom amount),
+  **behaviour** switches (reverse on tap, swipe break, parallel launch, quick switch off, content engine, icon blur,
+  wallpaper zoom), **tuning** macros for the simple tab (speed: stiffness × s², delays ÷ s; bounce: position-channel
+  damping × (1 − 0.35·b)).
+- **Profiles**: `ColorOS` = speed level 0, `ColorOS (gentle)` = `sSpeedLevel` 1, both read from the im4 tables
+  (getter map: m→centerX, o→Y, g→width, n→ratio, l→radius, d→alpha, b→rotate, c→alpha delay; p7a: d→v alpha
+  400/1.0, delay 0). Level 1 is slower, not faster (ym9 200→120, n7a 250→160, alpha delay 20→140).
+- JSON overlays a base profile (missing fields kept) and clamps every number. JVM unit tests
+  (`AnimConfigTest`) pin level 0 to the presets shipped before, level 1, round trip, overlay, clamping, macros.

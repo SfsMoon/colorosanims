@@ -12,6 +12,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 
+import io.github.colorosanims.config.AnimConfig;
 import io.github.colorosanims.engine.ContentEngine;
 import io.github.libxposed.api.XposedModule;
 
@@ -59,6 +60,7 @@ public final class ContentAnimHook {
         xp.hook(Reflect.methodByArity(qtm, "getLauncherContentAnimator", 3)).intercept(chain -> {
             final Object r = chain.proceed();
             if (!(r instanceof Pair) || !touchesWorkspace(((Pair<?, ?>) r).first)) return r; // all-apps / overview: Pixel's
+            if (!AnimConfig.get().behavior.contentAnim) return r; // content engine off: Pixel animates the icons
             xp.log(Log.DEBUG, TAG, "CONTENT Pixel content animator (opening=" + chain.getArg(1) + ") replaced by engine");
             return new Pair<>(new AnimatorSet(), ((Pair<?, ?>) r).second);
         });
@@ -66,7 +68,7 @@ public final class ContentAnimHook {
         final Class<?> reveal = cl.loadClass("com.android.quickstep.util.ScalingWorkspaceRevealAnim");
         xp.hook(Reflect.method(reveal, "getAnimators")).intercept(chain -> {
             final Object r = chain.proceed();
-            if (r instanceof AnimatorSet && dummy != null) {
+            if (r instanceof AnimatorSet && dummy != null && AnimConfig.get().behavior.contentAnim) {
                 int n = 0;
                 for (ObjectAnimator oa : objectAnimators((AnimatorSet) r)) {
                     if (!isLauncherContent(oa.getTarget())) continue;

@@ -40,6 +40,13 @@ Overview, the Pixel Launcher wallpaper blur (including Pixel Launcher Evolved) a
 3. **Reboot.** Restarting only the launcher and System UI is not enough after an update, because LSPosed can keep the
    old module code in memory.
 
+## Configuration
+
+Every spring is configurable: 6 scenes × 11 channels (7 window channels + icon scale, icon alpha, icon blur and
+wallpaper zoom), alpha modes, fling mapping, launcher content and behaviour switches (`config/AnimConfig`). The module
+reads the config live from LSPosed remote preferences. Built-in profiles: `ColorOS` (speed level 0) and
+`ColorOS (gentle)` (level 1). An editor app is in the works.
+
 ## Logs
 
 ```sh

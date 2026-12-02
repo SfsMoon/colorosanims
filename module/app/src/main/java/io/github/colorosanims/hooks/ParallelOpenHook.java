@@ -10,6 +10,7 @@ import android.view.View;
 
 import java.lang.reflect.Method;
 
+import io.github.colorosanims.config.AnimConfig;
 import io.github.colorosanims.engine.AnimEngine;
 import io.github.colorosanims.engine.ContentEngine;
 import io.github.colorosanims.engine.MotionState;
@@ -100,6 +101,7 @@ public final class ParallelOpenHook {
     }
 
     private boolean maybeStart(Object h, Method appeared, Object[] args) throws Exception {
+        if (!AnimConfig.get().behavior.parallelLaunch) return false;
         final String closing = springs.flyingHomePackage(h);
         if (closing == null) return false;
         final Object[] targets = (Object[]) args[0];
@@ -169,6 +171,7 @@ public final class ParallelOpenHook {
         final RectF icon;
         final RectF window = new RectF();
         final RectSpringAnimator animator = new RectSpringAnimator(this);
+        final SpringPreset scene = AnimConfig.get().scene(AnimConfig.Scene.PARALLEL_OPEN);
         private Method mCornerRadius;
         private boolean done;
         private boolean takenOver;
@@ -215,10 +218,10 @@ public final class ParallelOpenHook {
             s.trackRatio = Tracking.ratioFor(icon);
             s.alpha = 0f;
             s.iconness = 1f;
-            s.preset = SpringPreset.OPEN;
-            animator.startFollow(s, window, SpringPreset.OPEN);
+            s.preset = scene;
+            animator.startFollow(s, window, scene);
             final ContentEngine content = ContentEngine.get();
-            if (content != null) content.open("parallel launch " + pkg);
+            if (content != null) content.open("parallel launch " + pkg, scene);
             final AnimEngine engine = AnimEngine.get();
             if (engine != null) engine.register(this);
             xp.log(Log.INFO, TAG, "ENGINE PARALLEL-OPEN " + pkg + " from " + icon.toShortString() + " while "
@@ -248,7 +251,7 @@ public final class ParallelOpenHook {
             final float iconness = Math.max(0f, Math.min(1f, a.radius.getValue()));
             final float radiusScreen = iconness * Math.min(r.width(), r.height()) / 2f;
             // ColorOS open listener: window alpha by nf8.a over the open progress (o7a.x), not the alpha channel.
-            final float alpha = WindowAlpha.window(SpringPreset.OPEN, progress);
+            final float alpha = WindowAlpha.window(scene, progress, a.alpha.getValue());
             final SurfaceControl.Transaction t = new SurfaceControl.Transaction()
                     .setCrop(leash, cropI)
                     .setScale(leash, sx, sy)

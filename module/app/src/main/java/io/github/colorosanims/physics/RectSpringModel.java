@@ -3,6 +3,7 @@ package io.github.colorosanims.physics;
 import android.graphics.RectF;
 
 import io.github.colorosanims.engine.MotionState;
+import io.github.colorosanims.physics.SpringPreset.Channel;
 
 /**
  * Time-evaluated form of the ColorOS seven-channel rect spring.
@@ -119,23 +120,24 @@ public final class RectSpringModel {
     }
 
     private void reset() {
-        cx.setConfig(preset.centerX[0], preset.centerX[1]);
-        y.setConfig(preset.y[0], preset.y[1]);
-        w.setConfig(preset.width[0], preset.width[1]);
-        ratio.setConfig(preset.ratio[0], preset.ratio[1]);
-        radius.setConfig(preset.radius[0], preset.radius[1]);
-        alpha.setConfig(preset.alpha[0], preset.alpha[1]);
+        // the animator applies the system duration scale itself: unscaled stiffness here
+        RectSpringAnimator.apply(cx, preset.get(Channel.CENTER_X), 1f);
+        RectSpringAnimator.apply(y, preset.get(Channel.Y), 1f);
+        RectSpringAnimator.apply(w, preset.get(Channel.WIDTH), 1f);
+        RectSpringAnimator.apply(ratio, preset.get(Channel.RATIO), 1f);
+        RectSpringAnimator.apply(radius, preset.get(Channel.RADIUS), 1f);
+        RectSpringAnimator.apply(alpha, preset.get(Channel.ALPHA), 1f);
 
         final RectF from = initial.rect;
         final float tr = initial.trackRatio;
-        cx.start(from.centerX(), to.centerX(), initial.vCenterX, 0);
-        y.start(from.top + tr * from.height(), to.top + tr * to.height(), initial.vY, 0);
-        w.start(from.width(), to.width(), initial.vWidth, 0);
-        ratio.start(aspect(from), aspect(to), initial.vRatio, 0);
+        cx.start(from.centerX(), to.centerX(), initial.vCenterX, preset.get(Channel.CENTER_X).delayMs);
+        y.start(from.top + tr * from.height(), to.top + tr * to.height(), initial.vY, preset.get(Channel.Y).delayMs);
+        w.start(from.width(), to.width(), initial.vWidth, preset.get(Channel.WIDTH).delayMs);
+        ratio.start(aspect(from), aspect(to), initial.vRatio, preset.get(Channel.RATIO).delayMs);
         // inherited iconness velocity → radius progress velocity (iconness = start · (1 − progress))
         final float vRp = initial.iconness > 0.001f ? -initial.vRadius / initial.iconness : 0f;
-        radius.start(0f, 1f, vRp, 0);
-        alpha.start(initial.alpha, alphaTo, initial.vAlpha, preset.alphaDelayMs); // k8a.h = mAlphaStartDelay
+        radius.start(0f, 1f, vRp, preset.get(Channel.RADIUS).delayMs);
+        alpha.start(initial.alpha, alphaTo, initial.vAlpha, preset.get(Channel.ALPHA).delayMs); // k8a.h = mAlphaStartDelay
     }
 
     private long simulateSettle() {

@@ -7,6 +7,7 @@ import android.os.Looper;
 import android.view.Choreographer;
 
 import io.github.colorosanims.engine.MotionState;
+import io.github.colorosanims.physics.SpringPreset.Channel;
 
 /**
  * Port of the ColorOS {@code CustomRectFSpringAnim}: a window/icon rect driven by seven independent
@@ -136,21 +137,15 @@ public final class RectSpringAnimator implements Choreographer.FrameCallback {
         progressEndWidth = to.width();
 
         final float scale = durationScale();
-        apply(centerX, preset.centerX, scale);
-        apply(y, preset.y, scale);
-        apply(width, preset.width, scale);
-        apply(ratio, preset.ratio, scale);
-        apply(radius, preset.radius, scale);
-        apply(alpha, preset.alpha, scale);
-        apply(rotate, preset.rotate, scale);
+        applyAll(preset, scale);
 
-        centerX.start(s.rect.centerX(), to.centerX(), s.vCenterX, 0);
-        y.start(trackedY(s.rect), trackedY(to), s.vY, 0);
-        width.start(s.rect.width(), to.width(), s.vWidth, 0);
-        ratio.start(aspect(s.rect), aspect(to), s.vRatio, 0);
-        radius.start(s.iconness, radiusTo, s.vRadius, 0);
-        alpha.start(s.alpha, alphaTo, s.vAlpha, preset.alphaDelayMs); // k8a.h = mAlphaStartDelay
-        rotate.start(0f, 0f, 0f, 0);
+        centerX.start(s.rect.centerX(), to.centerX(), s.vCenterX, delay(Channel.CENTER_X));
+        y.start(trackedY(s.rect), trackedY(to), s.vY, delay(Channel.Y));
+        width.start(s.rect.width(), to.width(), s.vWidth, delay(Channel.WIDTH));
+        ratio.start(aspect(s.rect), aspect(to), s.vRatio, delay(Channel.RATIO));
+        radius.start(s.iconness, radiusTo, s.vRadius, delay(Channel.RADIUS));
+        alpha.start(s.alpha, alphaTo, s.vAlpha, delay(Channel.ALPHA)); // k8a.h = mAlphaStartDelay
+        rotate.start(0f, 0f, 0f, delay(Channel.ROTATE));
 
         running = true;
         if (scale == 0f) {
@@ -204,14 +199,7 @@ public final class RectSpringAnimator implements Choreographer.FrameCallback {
      */
     public void reverse(RectF to, SpringPreset newPreset) {
         preset = newPreset;
-        final float scale = durationScale();
-        apply(centerX, newPreset.centerX, scale);
-        apply(y, newPreset.y, scale);
-        apply(width, newPreset.width, scale);
-        apply(ratio, newPreset.ratio, scale);
-        apply(radius, newPreset.radius, scale);
-        apply(alpha, newPreset.alpha, scale);
-        apply(rotate, newPreset.rotate, scale);
+        applyAll(newPreset, durationScale());
         targetRect.set(to);
         centerX.retarget(to.centerX());
         y.retarget(trackedY(to));
@@ -307,10 +295,26 @@ public final class RectSpringAnimator implements Choreographer.FrameCallback {
         return r.width() > 0 ? r.height() / r.width() : 1f;
     }
 
-    private static void apply(Spring s, float[] cfg, float durationScale) {
-        float k = cfg[0];
+    private void applyAll(SpringPreset p, float scale) {
+        apply(centerX, p.get(Channel.CENTER_X), scale);
+        apply(y, p.get(Channel.Y), scale);
+        apply(width, p.get(Channel.WIDTH), scale);
+        apply(ratio, p.get(Channel.RATIO), scale);
+        apply(radius, p.get(Channel.RADIUS), scale);
+        apply(alpha, p.get(Channel.ALPHA), scale);
+        apply(rotate, p.get(Channel.ROTATE), scale);
+    }
+
+    private long delay(Channel c) {
+        return preset.get(c).delayMs;
+    }
+
+    /** ColorOS nj2.j: stiffness / durationScale², per-channel rest threshold. */
+    static void apply(Spring s, SpringPreset.ChannelSpec cs, float durationScale) {
+        float k = cs.stiffness;
         if (durationScale > 0f) k = k / (durationScale * durationScale);
-        s.setConfig(k, cfg[1]);
+        s.setConfig(k, cs.damping);
+        s.setMinVisibleChange(cs.minVisibleChange);
     }
 
     private static float durationScale() {

@@ -13,6 +13,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 
+import io.github.colorosanims.config.AnimConfig;
 import io.github.colorosanims.engine.AnimEngine;
 import io.github.colorosanims.engine.ContentEngine;
 import io.github.colorosanims.engine.MotionState;
@@ -185,6 +186,7 @@ public final class SwipeBreakHook {
     // ------------------------------------------------------------------------------------ internals
 
     private void maybeStart(Object handler) throws Exception {
+        if (!AnimConfig.get().behavior.swipeBreak) return;
         final String pkg = springs.gesturePackage(handler);
         if (pkg == null || forHandler(handler) != null) return;
         MotionState from = null;
@@ -208,7 +210,7 @@ public final class SwipeBreakHook {
         from.alpha = 1f;
         final Break b = new Break(handler, tvs, params, pkg);
         breaks.add(b);
-        b.animator.startFollow(from, from.rect, SpringPreset.SWIPE_BREAK);
+        b.animator.startFollow(from, from.rect, b.scene);
         xp.log(Log.INFO, TAG, "ENGINE SWIPE-BREAK " + pkg + ": gesture catches the window at " + from);
     }
 
@@ -227,6 +229,7 @@ public final class SwipeBreakHook {
         final Object handler, tvs, params;
         final String pkg;
         final RectSpringAnimator animator = new RectSpringAnimator(this);
+        final SpringPreset scene = AnimConfig.get().scene(AnimConfig.Scene.SWIPE_BREAK);
         boolean settlePending;
         private boolean done;
 
@@ -326,7 +329,7 @@ public final class SwipeBreakHook {
             final ContentEngine content = ContentEngine.get();
             if (content != null && settled) {
                 if (springs.isLastTask(handler)) content.settleBehindApp("break back to app " + pkg);
-                else content.close("break " + pkg + " settled");
+                else content.close("break " + pkg + " settled", scene);
             }
             xp.log(Log.INFO, TAG, "ENGINE SWIPE-BREAK " + pkg + " ends (" + why + ")");
         }

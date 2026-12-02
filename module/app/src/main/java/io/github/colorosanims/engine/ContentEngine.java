@@ -9,7 +9,10 @@ import android.view.View;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 
+import io.github.colorosanims.config.AnimConfig;
 import io.github.colorosanims.physics.Spring;
+import io.github.colorosanims.physics.SpringPreset;
+import io.github.colorosanims.physics.SpringPreset.Channel;
 import io.github.libxposed.api.XposedModule;
 
 /**
@@ -28,7 +31,6 @@ import io.github.libxposed.api.XposedModule;
  */
 public final class ContentEngine implements Choreographer.FrameCallback {
 
-    public static final float HIDDEN_SCALE = 0.9f;
     private static final String TAG = "ColorOSAnims";
     private static final long MAX_FRAME_MS = 48;
 
@@ -46,8 +48,9 @@ public final class ContentEngine implements Choreographer.FrameCallback {
     private final Spring zoom = new Spring("wallpaperZoom", 0.0005f);
     private boolean zoomOwned;
     private java.lang.reflect.Method mSetZoom;
-    /** Icon blur radius at progress 1, px (ColorOS non-Kawase path: 80; Kawase 260 ≈ gaussian 80). */
-    private static final float MAX_ICON_BLUR = 80f;
+    /** Icon blur radius at progress 1, px (ColorOS non-Kawase path: 80; Kawase 260 ≈ gaussian 80) — from the config. */
+    private float blurMax = 80f;
+    private boolean iconBlurOn = true;
     private WeakReference<Object> launcherRef = new WeakReference<>(null);
     private Field fWorkspace, fHotseat;
 
@@ -90,24 +93,35 @@ public final class ContentEngine implements Choreographer.FrameCallback {
     }
 
     /** App opening (or a close reversing to open): content shrinks and fades away. */
-    public void open(String why) {
-        wallpaper(1f, 50f, why);
-        retarget(HIDDEN_SCALE, 0f, 420f, 1.0f, why);
+    public void open(String why, SpringPreset scene) {
+        final AnimConfig cfg = AnimConfig.get();
+        if (!cfg.behavior.contentAnim) return;
+        if (cfg.behavior.wallpaperZoom) wallpaper(cfg.content.zoomAmount, scene.get(Channel.WALLPAPER_ZOOM), why);
+        iconBlurOn = cfg.behavior.iconBlur;
+        blurMax = cfg.content.blurMax;
+        retarget(cfg.content.hiddenScale, cfg.content.hiddenAlpha, scene, why);
     }
 
     /**
      * App closing to home: content grows back in. When we were not already animating (content was
      * reset behind the app), start from the hidden state like ColorOS does.
      */
-    public void close(String why) {
+    public void close(String why, SpringPreset scene) {
+        final AnimConfig cfg = AnimConfig.get();
+        if (!cfg.behavior.contentAnim) return;
         if (!active) {
-            scale.start(HIDDEN_SCALE, HIDDEN_SCALE, 0f, 0);
-            alpha.start(0f, 0f, 0f, 0);
+            scale.start(cfg.content.hiddenScale, cfg.content.hiddenScale, 0f, 0);
+            alpha.start(cfg.content.hiddenAlpha, cfg.content.hiddenAlpha, 0f, 0);
             blur.start(1f, 1f, 0f, 0);
         }
-        if (!zoomOwned) zoom.start(1f, 1f, 0f, 0); // the app covered the screen: wallpaper sits at the launch zoom
-        wallpaper(0f, 40f, why);
-        retarget(1f, 1f, 300f, 1.0f, why);
+        if (cfg.behavior.wallpaperZoom) {
+            // the app covered the screen: wallpaper sits at the launch zoom
+            if (!zoomOwned) zoom.start(cfg.content.zoomAmount, cfg.content.zoomAmount, 0f, 0);
+            wallpaper(0f, scene.get(Channel.WALLPAPER_ZOOM), why);
+        }
+        iconBlurOn = cfg.behavior.iconBlur;
+        blurMax = cfg.content.blurMax;
+        retarget(1f, 1f, scene, why);
     }
 
     /** The app now covers the screen: put the content back to normal, invisibly. */
@@ -117,24 +131,24 @@ public final class ContentEngine implements Choreographer.FrameCallback {
         scale.start(1f, 1f, 0f, 0);
         alpha.start(1f, 1f, 0f, 0);
         blur.start(0f, 0f, 0f, 0);
-        zoom.start(1f, 1f, 0f, 0);
+        final float z = AnimConfig.get().content.zoomAmount;
+        zoom.start(z, z, 0f, 0);
         apply(true);
         zoomOwned = false; // app covers the screen; Pixel's depth keeps the wallpaper zoomed behind it
         active = false;
         log("settle behind app (" + why + ")");
     }
 
-    private void retarget(float toScale, float toAlpha, float stiffness, float damping, String why) {
+    private void retarget(float toScale, float toAlpha, SpringPreset scene, String why) {
         final float s = durationScale();
-        final float k = s > 0f ? stiffness / (s * s) : stiffness;
-        scale.setConfig(k, damping);
-        alpha.setConfig(k, damping);
-        blur.setConfig(k, damping);
+        config(scale, scene.get(Channel.CONTENT_SCALE), s);
+        config(alpha, scene.get(Channel.CONTENT_ALPHA), s);
+        config(blur, scene.get(Channel.ICON_BLUR), s);
         final float toBlur = toScale < 1f ? 1f : 0f;
         if (!active) {
-            scale.start(scale.getValue(), toScale, scale.getVelocity(), 0);
-            alpha.start(alpha.getValue(), toAlpha, alpha.getVelocity(), 0);
-            blur.start(blur.getValue(), toBlur, blur.getVelocity(), 0);
+            scale.start(scale.getValue(), toScale, scale.getVelocity(), scene.get(Channel.CONTENT_SCALE).delayMs);
+            alpha.start(alpha.getValue(), toAlpha, alpha.getVelocity(), scene.get(Channel.CONTENT_ALPHA).delayMs);
+            blur.start(blur.getValue(), toBlur, blur.getVelocity(), scene.get(Channel.ICON_BLUR).delayMs);
         } else {
             scale.retarget(toScale);
             alpha.retarget(toAlpha);
@@ -179,6 +193,11 @@ public final class ContentEngine implements Choreographer.FrameCallback {
         }
     }
 
+    private static void config(Spring sp, SpringPreset.ChannelSpec cs, float durationScale) {
+        sp.setConfig(durationScale > 0f ? cs.stiffness / (durationScale * durationScale) : cs.stiffness, cs.damping);
+        sp.setMinVisibleChange(cs.minVisibleChange);
+    }
+
     private void finishIfAtRest() {
         // Back at normal: hand the views back to Pixel (pivots restored).
         if (scale.getTarget() == 1f && alpha.getTarget() == 1f) {
@@ -218,25 +237,24 @@ public final class ContentEngine implements Choreographer.FrameCallback {
         if (launcher == null) return;
         final float sc = scale.getValue();
         final float al = Math.max(0f, Math.min(1f, alpha.getValue()));
-        final float radius = resetPivot ? 0f : blurRadius(blur.getValue());
+        final float radius = resetPivot || !iconBlurOn ? 0f : blurRadius(blur.getValue(), blurMax);
         apply(view(launcher, fWorkspace), sc, al, resetPivot, radius);
         apply(view(launcher, fHotseat), sc, al, resetPivot, radius);
         if (zoomOwned) setZoom(launcher, Math.max(0f, Math.min(1f, zoom.getValue())));
     }
 
     /** ColorOS WorkSpaceScrimView.setIconBlur: radius = max · p · factor, factor ramps 0.1→0.2→1 over p 0..0.02. */
-    private static float blurRadius(float p) {
+    private static float blurRadius(float p, float max) {
         p = Math.max(0f, Math.min(1f, p));
         final float factor;
         if (p >= 0.01f && p <= 0.02f) factor = 0.2f + (p - 0.01f) / 0.01f * 0.8f;
         else if (p < 0.01f) factor = 0.1f + p / 0.01f * 0.1f;
         else factor = 1f;
-        return Math.min(MAX_ICON_BLUR, MAX_ICON_BLUR * p * factor);
+        return Math.min(max, max * p * factor);
     }
 
-    private void wallpaper(float to, float stiffness, String why) {
-        final float s = durationScale();
-        zoom.setConfig(s > 0f ? stiffness / (s * s) : stiffness, 1.0f);
+    private void wallpaper(float to, SpringPreset.ChannelSpec spring, String why) {
+        config(zoom, spring, durationScale());
         if (!zoomOwned) {
             zoom.start(zoom.getValue(), to, zoom.getVelocity(), 0);
             zoomOwned = true;

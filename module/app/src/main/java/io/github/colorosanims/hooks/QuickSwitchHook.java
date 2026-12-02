@@ -5,6 +5,7 @@ import android.util.Log;
 import java.lang.reflect.Method;
 import java.util.function.Consumer;
 
+import io.github.colorosanims.config.AnimConfig;
 import io.github.libxposed.api.XposedModule;
 
 /**
@@ -35,7 +36,8 @@ public final class QuickSwitchHook {
         final Class<?> handler = cl.loadClass(HANDLER);
         final Consumer<Object> noOp = e -> { };
 
-        xp.hook(Reflect.methodByArity(handler, "getRecentsViewDispatcher", 1)).intercept(chain -> noOp);
+        xp.hook(Reflect.methodByArity(handler, "getRecentsViewDispatcher", 1)).intercept(chain ->
+                AnimConfig.get().behavior.quickSwitchDisabled ? noOp : chain.proceed());
         // NOT hooked: linkRecentsViewScroll(). Besides tying the window to the strip scroll it installs the
         // SurfaceTransactionApplier that applies window transforms in sync with the frame; skipping it made the
         // window scale step like 60 fps. With no strip scroll (dispatcher above) the link has nothing to follow.
@@ -53,7 +55,7 @@ public final class QuickSwitchHook {
             if (!m.getName().startsWith("calculateEndTarget") || m.getReturnType() != endTarget) continue;
             xp.hook(m).intercept(chain -> {
                 final Object r = chain.proceed();
-                if (r == fNewTask && fLastTask != null) {
+                if (r == fNewTask && fLastTask != null && AnimConfig.get().behavior.quickSwitchDisabled) {
                     xp.log(Log.INFO, TAG, "QUICKSWITCH blocked: NEW_TASK -> LAST_TASK");
                     return fLastTask;
                 }
