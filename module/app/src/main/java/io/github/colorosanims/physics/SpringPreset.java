@@ -71,6 +71,23 @@ public final class SpringPreset {
             return new ChannelSpec(stiffness, damping, delayMs, minVisibleChange);
         }
 
+        public ChannelSpec withMinVisibleChange(float mvc) {
+            return new ChannelSpec(stiffness, damping, delayMs, mvc);
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (!(o instanceof ChannelSpec)) return false;
+            final ChannelSpec c = (ChannelSpec) o;
+            return c.stiffness == stiffness && c.damping == damping && c.delayMs == delayMs
+                    && c.minVisibleChange == minVisibleChange;
+        }
+
+        @Override
+        public int hashCode() {
+            return java.util.Objects.hash(stiffness, damping, delayMs, minVisibleChange);
+        }
+
         @Override
         public String toString() {
             return stiffness + "/" + damping + (delayMs > 0 ? "+" + delayMs + "ms" : "");
@@ -110,6 +127,20 @@ public final class SpringPreset {
 
     public ChannelSpec[] channels() {
         return channels.clone();
+    }
+
+    public SpringPreset withChannel(Channel c, ChannelSpec spec) {
+        final ChannelSpec[] out = channels.clone();
+        out[c.ordinal()] = spec;
+        return new SpringPreset(name, opening, out, windowAlphaMode, windowAlpha, iconAlphaMode);
+    }
+
+    public SpringPreset withWindowAlpha(WindowAlphaMode mode, float[] window) {
+        return new SpringPreset(name, opening, channels, mode, window, iconAlphaMode);
+    }
+
+    public SpringPreset withIconAlpha(IconAlphaMode mode) {
+        return new SpringPreset(name, opening, channels, windowAlphaMode, windowAlpha, mode);
     }
 
     @Override

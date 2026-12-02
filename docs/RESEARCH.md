@@ -917,3 +917,18 @@ once at start; a change applies from the next animation, no restart.
   400/1.0, delay 0). Level 1 is slower, not faster (ym9 200→120, n7a 250→160, alpha delay 20→140).
 - JSON overlays a base profile (missing fields kept) and clamps every number. JVM unit tests
   (`AnimConfigTest`) pin level 0 to the presets shipped before, level 1, round trip, overlay, clamping, macros.
+
+## v0.13.0 — animation editor app
+
+The module APK now has an editor activity (launcher icon + LSPosed `MODULE_SETTINGS`), Jetpack Compose + Material 3
+(dynamic colour). `io.github.libxposed:service:102.0.0` (needs compileSdk 37) gives the app an `XposedService`;
+`ConfigRepository` writes the config JSON to remote preferences `anim/config` (debounced 120 ms) plus a local copy,
+and the hook's `ConfigStore` listener swaps the config live. Compose BOM 2026.06.01 (Compose 1.11) — 1.12 needs
+AGP 9.1. Release builds use R8 with the whole module package kept (LSPosed loads the hooks by name).
+
+- Simple tab: profile (ColorOS / gentle), speed + bounce macros, content amounts, behaviour switches, JSON
+  export/import via clipboard, reset.
+- Advanced tab: scene chips; side-by-side preview (`PreviewSim` evaluates `RectSpringModel`, `Spring`,
+  `WindowAlpha`, `FlingVelocity` by time for the profile and for the edited config on one clock); window alpha mode +
+  window range, icon alpha mode; 11 channel cards (stiffness log slider, damping, delay, rest threshold, reset);
+  fling card on the swipe-home scene; reset scene.

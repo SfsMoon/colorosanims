@@ -45,7 +45,15 @@ Overview, the Pixel Launcher wallpaper blur (including Pixel Launcher Evolved) a
 Every spring is configurable: 6 scenes × 11 channels (7 window channels + icon scale, icon alpha, icon blur and
 wallpaper zoom), alpha modes, fling mapping, launcher content and behaviour switches (`config/AnimConfig`). The module
 reads the config live from LSPosed remote preferences. Built-in profiles: `ColorOS` (speed level 0) and
-`ColorOS (gentle)` (level 1). An editor app is in the works.
+`ColorOS (gentle)` (level 1).
+
+The module APK is also the editor: open **ColorOS Anims** from the launcher or from LSPosed (module settings).
+- **Simple** tab: profile, speed and bounce, launcher content amounts, behaviour switches, JSON export/import.
+- **Advanced** tab: every scene and every spring channel separately, window/icon alpha modes, finger fling, with a
+  side-by-side preview (profile vs your config) running the engine's own physics.
+
+Changes reach the launcher live through LSPosed (no restart); the chip in the top bar shows whether LSPosed is
+connected.
 
 ## Logs
 

@@ -152,6 +152,34 @@ public final class AnimConfig {
         return base.get(s);
     }
 
+    // ------------------------------------------------------------------------------------ copies (editor)
+
+    public AnimConfig withScene(Scene s, SpringPreset p) {
+        final Map<Scene, SpringPreset> m = new EnumMap<>(base);
+        m.put(s, p);
+        return new AnimConfig(profile, m, fling, content, behavior, tuning);
+    }
+
+    public AnimConfig withProfile(String name) {
+        return new AnimConfig(name, base, fling, content, behavior, tuning);
+    }
+
+    public AnimConfig withTuning(Tuning t) {
+        return new AnimConfig(profile, base, fling, content, behavior, t);
+    }
+
+    public AnimConfig withBehavior(Behavior b) {
+        return new AnimConfig(profile, base, fling, content, b, tuning);
+    }
+
+    public AnimConfig withContent(Content c) {
+        return new AnimConfig(profile, base, fling, c, behavior, tuning);
+    }
+
+    public AnimConfig withFling(Fling f) {
+        return new AnimConfig(profile, base, f, content, behavior, tuning);
+    }
+
     private static SpringPreset resolve(SpringPreset p, Tuning t) {
         if (t.speed == 1f && t.bounce == 0f) return p;
         return p.map((c, cs) -> {
