@@ -12,6 +12,12 @@ public final class MotionState {
     public float vCenterX, vY, vWidth;
     /** aspect (h/w) per second */
     public float vRatio;
+    /** iconness per second, window alpha per second (ColorOS copyNextAnimState inherits all seven channels) */
+    public float vRadius, vAlpha;
+    /** Preset of the animation this state comes from (its window-alpha window, ColorOS nf8.a), or null. */
+    public io.github.colorosanims.physics.SpringPreset preset;
+    /** Width progress of that animation at the snapshot (ColorOS {@code z0}, kept as {@code A0} by a reverse). */
+    public float progress;
     public float trackRatio = 0.5f;
     public float alpha = 1f;
     /** 0 = window corners, 1 = icon corners */
@@ -24,6 +30,10 @@ public final class MotionState {
         vY = o.vY;
         vWidth = o.vWidth;
         vRatio = o.vRatio;
+        vRadius = o.vRadius;
+        vAlpha = o.vAlpha;
+        preset = o.preset;
+        progress = o.progress;
         trackRatio = o.trackRatio;
         alpha = o.alpha;
         iconness = o.iconness;

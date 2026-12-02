@@ -4,6 +4,7 @@ import android.util.Log;
 
 
 import io.github.colorosanims.engine.AnimEngine;
+import io.github.colorosanims.hooks.AlphaHook;
 import io.github.colorosanims.hooks.AppLaunchHook;
 import io.github.colorosanims.hooks.ContentAnimHook;
 import io.github.colorosanims.hooks.IconClickHook;
@@ -45,6 +46,11 @@ public final class ModuleMain extends XposedModule {
                 + getFrameworkVersion() + " (API " + getApiVersion() + ")");
         final ClassLoader cl = param.getClassLoader();
         AnimEngine.init(this);
+        try {
+            new AlphaHook(this, cl).install();
+        } catch (Throwable t) {
+            log(Log.ERROR, TAG, "Transition alpha hook failed, Pixel alpha curves kept", t);
+        }
         try {
             final RectFSpringAnimHook springs = new RectFSpringAnimHook(this, cl);
             springs.install();

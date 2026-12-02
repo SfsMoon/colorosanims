@@ -23,6 +23,8 @@ public final class RectSpringModel {
         /** Window alpha. */
         public float alpha;
         public float vCenterX, vY, vWidth, vRatio;
+        /** radiusProgress per second, alpha per second. */
+        public float vRadiusProgress, vAlpha;
     }
 
     private static final long SIM_STEP_MS = 4;
@@ -34,12 +36,13 @@ public final class RectSpringModel {
     private final float alphaTo;
     private final long settleMs;
 
-    private final Spring cx = new Spring("centerX", 1f);
+    // nj2 minimum visible changes (see RectSpringAnimator)
+    private final Spring cx = new Spring("centerX", 0.1f);
     private final Spring y = new Spring("y", 1f);
     private final Spring w = new Spring("width", 1f);
-    private final Spring ratio = new Spring("ratio", 0.001f);
+    private final Spring ratio = new Spring("ratio", 0.005f);
     private final Spring radius = new Spring("radius", 0.002f);
-    private final Spring alpha = new Spring("alpha", 0.001f);
+    private final Spring alpha = new Spring("alpha", 0.05f);
 
     /** Fresh start from a rect at rest. */
     public RectSpringModel(RectF from, RectF to, SpringPreset preset, float trackRatio, float alphaFrom, float alphaTo) {
@@ -102,6 +105,17 @@ public final class RectSpringModel {
         out.vY = y.getVelocity();
         out.vWidth = w.getVelocity();
         out.vRatio = ratio.getVelocity();
+        out.vRadiusProgress = radius.getVelocity();
+        out.vAlpha = alpha.getVelocity();
+    }
+
+    /** Width of the start rect (progress 0). */
+    public float startWidth() {
+        return initial.rect.width();
+    }
+
+    public float targetWidth() {
+        return to.width();
     }
 
     private void reset() {
@@ -118,8 +132,10 @@ public final class RectSpringModel {
         y.start(from.top + tr * from.height(), to.top + tr * to.height(), initial.vY, 0);
         w.start(from.width(), to.width(), initial.vWidth, 0);
         ratio.start(aspect(from), aspect(to), initial.vRatio, 0);
-        radius.start(0f, 1f, 0f, 0);
-        alpha.start(initial.alpha, alphaTo, 0f, preset.alphaDelayMs);
+        // inherited iconness velocity → radius progress velocity (iconness = start · (1 − progress))
+        final float vRp = initial.iconness > 0.001f ? -initial.vRadius / initial.iconness : 0f;
+        radius.start(0f, 1f, vRp, 0);
+        alpha.start(initial.alpha, alphaTo, initial.vAlpha, preset.alphaDelayMs); // k8a.h = mAlphaStartDelay
     }
 
     private long simulateSettle() {

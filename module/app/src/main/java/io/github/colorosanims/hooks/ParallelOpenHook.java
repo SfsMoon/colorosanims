@@ -15,6 +15,7 @@ import io.github.colorosanims.engine.ContentEngine;
 import io.github.colorosanims.engine.MotionState;
 import io.github.colorosanims.physics.RectSpringAnimator;
 import io.github.colorosanims.physics.SpringPreset;
+import io.github.colorosanims.physics.WindowAlpha;
 import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
 
@@ -214,6 +215,7 @@ public final class ParallelOpenHook {
             s.trackRatio = Tracking.ratioFor(icon);
             s.alpha = 0f;
             s.iconness = 1f;
+            s.preset = SpringPreset.OPEN;
             animator.startFollow(s, window, SpringPreset.OPEN);
             final ContentEngine content = ContentEngine.get();
             if (content != null) content.open("parallel launch " + pkg);
@@ -245,7 +247,8 @@ public final class ParallelOpenHook {
             final float sy = r.height() / Math.max(1f, cropI.height());
             final float iconness = Math.max(0f, Math.min(1f, a.radius.getValue()));
             final float radiusScreen = iconness * Math.min(r.width(), r.height()) / 2f;
-            final float alpha = Math.max(0f, Math.min(1f, a.alpha.getValue()));
+            // ColorOS open listener: window alpha by nf8.a over the open progress (o7a.x), not the alpha channel.
+            final float alpha = WindowAlpha.window(SpringPreset.OPEN, progress);
             final SurfaceControl.Transaction t = new SurfaceControl.Transaction()
                     .setCrop(leash, cropI)
                     .setScale(leash, sx, sy)

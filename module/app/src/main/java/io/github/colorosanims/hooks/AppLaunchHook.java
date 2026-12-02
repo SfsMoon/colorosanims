@@ -19,6 +19,7 @@ import io.github.colorosanims.engine.AnimEngine;
 import io.github.colorosanims.engine.MotionState;
 import io.github.colorosanims.physics.RectSpringModel;
 import io.github.colorosanims.physics.SpringPreset;
+import io.github.colorosanims.physics.WindowAlpha;
 import io.github.libxposed.api.XposedModule;
 
 /**
@@ -112,7 +113,14 @@ public final class AppLaunchHook {
                     final float percent = (Float) chain.getArg(0);
                     final boolean initial = (Boolean) chain.getArg(1);
                     final long t = initial ? 0 : (long) (percent * launch.model.settleTimeMs());
-                    launch.apply(chain.getThisObject(), t);
+                    final float icon = launch.apply(chain.getThisObject(), t);
+                    // Pixel couples the floating icon to the window (icon = 1 − window); ColorOS does not (ko4.f).
+                    AlphaHook.ICON.set(icon);
+                    try {
+                        return chain.proceed();
+                    } finally {
+                        AlphaHook.ICON.remove();
+                    }
                 } catch (Throwable t) {
                     xp.log(Log.ERROR, TAG, "launch frame failed", t);
                     launches.remove(chain.getThisObject());
@@ -167,6 +175,13 @@ public final class AppLaunchHook {
             inherited.alpha = 1f;
             s.model = new RectSpringModel(inherited, windowF, SpringPreset.OPEN, 1f);
             s.startIconness = inherited.iconness;
+            // ColorOS reverses the interrupted close (ReverseToOpenRequest → ej2): the window keeps the close's nf8.a
+            // window on the remapped progress, the icon stays under it.
+            if (inherited.preset != null && inherited.preset.windowAlpha != null && !inherited.preset.opening) {
+                s.reversedPreset = inherited.preset;
+                s.reversedA0 = inherited.progress;
+                s.reversedFromWidth = inherited.rect.width();
+            }
             s.radiusStartScreen = s.radiusEndScreen + (iconRadius - s.radiusEndScreen) * inherited.iconness;
         } else {
             s.model = new RectSpringModel(s.iconScreen, windowF, SpringPreset.OPEN,
@@ -209,9 +224,14 @@ public final class AppLaunchHook {
         float iconSide;
         float radiusStartScreen, radiusEndScreen, startIconness;
         float iconAlphaStart;
+        /** Close this launch reverses (window alpha continues on its scene), else null. */
+        SpringPreset reversedPreset;
+        float reversedA0, reversedFromWidth;
 
         long lastT;
         long lastFrameUptime;
+        /** Measured frame interval, ms (ColorOS RefreshRateTracker.getSingleFrameMs). */
+        long frameMs = 8;
         /** Taken over by another animation: stop writing geometry. */
         boolean detached;
         private boolean unregistered;
@@ -222,9 +242,14 @@ public final class AppLaunchHook {
             this.pkg = pkg;
         }
 
-        void apply(Object l, long tMs) throws IllegalAccessException {
+        /** Writes the frame's geometry into Pixel's props; returns the floating icon alpha (ColorOS ko4.f). */
+        float apply(Object l, long tMs) throws IllegalAccessException {
+            final long now = SystemClock.uptimeMillis();
+            if (lastFrameUptime > 0 && now > lastFrameUptime && now - lastFrameUptime < STALE_FRAME_MS) {
+                frameMs = now - lastFrameUptime;
+            }
             lastT = tMs;
-            lastFrameUptime = SystemClock.uptimeMillis();
+            lastFrameUptime = now;
             model.evaluate(tMs, frame);
             final RectF r = frame.rect;
             final float winW = window.width();
@@ -254,7 +279,23 @@ public final class AppLaunchHook {
             set(l, fCropW, cropW);
             set(l, fCropH, cropH);
             set(l, fWindowRadius, radiusScreen / Math.max(0.001f, windowScale));
-            set(l, fIconAlpha, iconAlphaStart * (1f - frame.alpha));
+            // ColorOS open listener: window alpha by nf8.a over the progress (o7a.x), not the spring's alpha channel.
+            // Pixel draws the window with 1 − mIconAlpha.
+            final float windowAlpha = windowAlpha(r.width());
+            set(l, fIconAlpha, 1f - windowAlpha);
+            return iconAlphaStart * WindowAlpha.icon(reversedPreset == null, false, windowAlpha);
+        }
+
+        float windowAlpha(float width) {
+            if (reversedPreset != null) {
+                return WindowAlpha.window(reversedPreset,
+                        WindowAlpha.reversedProgress(reversedA0, width, reversedFromWidth, window.width()));
+            }
+            return WindowAlpha.window(SpringPreset.OPEN, openProgress(width));
+        }
+
+        float openProgress(float width) {
+            return WindowAlpha.progress(width, model.startWidth(), model.targetWidth());
         }
 
         // ---- AnimEngine.Handle
@@ -269,17 +310,22 @@ public final class AppLaunchHook {
                     && SystemClock.uptimeMillis() - lastFrameUptime < STALE_FRAME_MS;
         }
 
+        /** ColorOS copyNextAnimState: every channel one frame ahead. */
         @Override
         public void snapshot(MotionState out) {
-            model.evaluate(lastT, frame);
+            model.evaluate(Math.min(model.settleTimeMs(), lastT + frameMs), frame);
             out.rect.set(frame.rect);
             out.vCenterX = frame.vCenterX;
             out.vY = frame.vY;
             out.vWidth = frame.vWidth;
             out.vRatio = frame.vRatio;
+            out.vRadius = -startIconness * frame.vRadiusProgress;
+            out.vAlpha = frame.vAlpha;
             out.trackRatio = model.trackRatio();
             out.alpha = frame.alpha;
             out.iconness = startIconness * (1f - Math.max(0f, Math.min(1f, frame.radiusProgress)));
+            out.preset = SpringPreset.OPEN;
+            out.progress = openProgress(frame.rect.width());
         }
 
         @Override

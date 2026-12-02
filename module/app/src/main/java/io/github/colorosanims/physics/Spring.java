@@ -60,6 +60,26 @@ public final class Spring {
         settleIfAtRest();
     }
 
+    /**
+     * Value and velocity {@code dtMs} from now without moving the channel (ColorOS {@code k8a.a(frameMs)}, used by
+     * {@code copyNextAnimState} so the next animation starts on the next frame's state).
+     *
+     * @param out {@code out[0]} = value, {@code out[1]} = velocity
+     */
+    public void predict(long dtMs, float[] out) {
+        final float v0 = value, vel0 = velocity, t0 = target;
+        final long d0 = remainingDelayMs;
+        final boolean r0 = running;
+        step(dtMs);
+        out[0] = value;
+        out[1] = velocity;
+        value = v0;
+        velocity = vel0;
+        target = t0;
+        remainingDelayMs = d0;
+        running = r0;
+    }
+
     /** Jumps straight to the rest position. */
     public void finish() {
         value = target;

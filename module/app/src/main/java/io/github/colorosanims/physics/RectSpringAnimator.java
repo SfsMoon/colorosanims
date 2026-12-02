@@ -37,13 +37,15 @@ public final class RectSpringAnimator implements Choreographer.FrameCallback {
 
     private static final long MAX_FRAME_MS = 48;
 
-    public final Spring centerX = new Spring("centerX", 1f);
+    // Minimum visible changes of the nj2 channels (centerX n = 0.1, rectY v = 1, width D = 1, radio N = 0.005,
+    // alpha d0 = 0.05, rotate m0 = 0.05). ColorOS radius runs in px with 1 px; ours is 0..1 iconness.
+    public final Spring centerX = new Spring("centerX", 0.1f);
     public final Spring y = new Spring("y", 1f);
     public final Spring width = new Spring("width", 1f);
-    public final Spring ratio = new Spring("ratio", 0.001f);
+    public final Spring ratio = new Spring("ratio", 0.005f);
     public final Spring radius = new Spring("radius", 0.002f);
-    public final Spring alpha = new Spring("alpha", 0.001f);
-    public final Spring rotate = new Spring("rotate", 0.1f);
+    public final Spring alpha = new Spring("alpha", 0.05f);
+    public final Spring rotate = new Spring("rotate", 0.05f);
     private final Spring[] all = {centerX, y, width, ratio, radius, alpha, rotate};
 
     private final RectF startRect = new RectF();
@@ -57,6 +59,8 @@ public final class RectSpringAnimator implements Choreographer.FrameCallback {
 
     private Choreographer choreographer;
     private long lastFrameNanos;
+    /** Measured frame interval (ColorOS RefreshRateTracker.getSingleFrameMs), ms. */
+    private long frameMs = 8;
     private boolean running;
 
     public RectSpringAnimator(Listener listener) {
@@ -87,6 +91,7 @@ public final class RectSpringAnimator implements Choreographer.FrameCallback {
         s.vY = vy;
         s.vWidth = progressVelocity * (to.width() - from.width());
         s.vRatio = 0f;
+        s.preset = preset;
         startFrom(s, to, preset);
     }
 
@@ -143,8 +148,8 @@ public final class RectSpringAnimator implements Choreographer.FrameCallback {
         y.start(trackedY(s.rect), trackedY(to), s.vY, 0);
         width.start(s.rect.width(), to.width(), s.vWidth, 0);
         ratio.start(aspect(s.rect), aspect(to), s.vRatio, 0);
-        radius.start(s.iconness, radiusTo, 0f, 0);
-        alpha.start(s.alpha, alphaTo, 0f, alphaTo < s.alpha ? preset.alphaDelayMs : 0);
+        radius.start(s.iconness, radiusTo, s.vRadius, 0);
+        alpha.start(s.alpha, alphaTo, s.vAlpha, preset.alphaDelayMs); // k8a.h = mAlphaStartDelay
         rotate.start(0f, 0f, 0f, 0);
 
         running = true;
@@ -161,17 +166,34 @@ public final class RectSpringAnimator implements Choreographer.FrameCallback {
         choreographer.postFrameCallback(this);
     }
 
-    /** Current state for another animation to inherit. */
+    /**
+     * State for another animation to inherit — ColorOS {@code nj2.g} copyNextAnimState: every channel's value and
+     * velocity one frame ahead (the next animation starts on the frame this one would have drawn next).
+     */
     public void snapshot(MotionState out) {
-        computeRect();
-        out.rect.set(currentRect);
-        out.vCenterX = centerX.getVelocity();
-        out.vY = y.getVelocity();
-        out.vWidth = width.getVelocity();
-        out.vRatio = ratio.getVelocity();
+        final long dt = running ? frameMs : 0;
+        final float[] cx = new float[2], ty = new float[2], w = new float[2], ra = new float[2], rad = new float[2], al = new float[2];
+        centerX.predict(dt, cx);
+        y.predict(dt, ty);
+        width.predict(dt, w);
+        ratio.predict(dt, ra);
+        radius.predict(dt, rad);
+        alpha.predict(dt, al);
+        final float ww = Math.max(1f, w[0]);
+        final float h = Math.max(1f, ww * ra[0]);
+        final float top = ty[0] - trackRatio * h;
+        out.rect.set(cx[0] - ww / 2f, top, cx[0] + ww / 2f, top + h);
+        out.vCenterX = cx[1];
+        out.vY = ty[1];
+        out.vWidth = w[1];
+        out.vRatio = ra[1];
+        out.vRadius = rad[1];
+        out.vAlpha = al[1];
         out.trackRatio = trackRatio;
-        out.alpha = Math.max(0f, Math.min(1f, alpha.getValue()));
-        out.iconness = Math.max(0f, Math.min(1f, radius.getValue()));
+        out.alpha = Math.max(0f, Math.min(1f, al[0]));
+        out.iconness = Math.max(0f, Math.min(1f, rad[0]));
+        out.preset = preset;
+        out.progress = progressAt(ww);
     }
 
     /**
@@ -233,6 +255,7 @@ public final class RectSpringAnimator implements Choreographer.FrameCallback {
         long dtMs = lastFrameNanos == 0 ? 0 : (frameTimeNanos - lastFrameNanos) / 1_000_000L;
         lastFrameNanos = frameTimeNanos;
         dtMs = Math.min(Math.max(dtMs, 0), MAX_FRAME_MS);
+        if (dtMs > 0) frameMs = dtMs;
 
         boolean any = false;
         for (Spring s : all) any |= s.step(dtMs);
@@ -267,9 +290,13 @@ public final class RectSpringAnimator implements Choreographer.FrameCallback {
      * (ColorOS bounce); never below 0.
      */
     public float progress() {
+        return progressAt(width.getValue());
+    }
+
+    private float progressAt(float w) {
         final float span = startRect.width() - progressEndWidth;
         if (Math.abs(span) < 0.5f) return width.isRunning() ? 0f : 1f;
-        return Math.max(0f, (startRect.width() - width.getValue()) / span);
+        return Math.max(0f, (startRect.width() - w) / span);
     }
 
     private float trackedY(RectF r) {

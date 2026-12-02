@@ -40,8 +40,7 @@ public final class IconClickHook {
             try {
                 final String pkg = targetPackage(chain.getArg(1));
                 final boolean consumed = springs.onIconClick(pkg);
-                xp.log(Log.INFO, TAG, "ENGINE icon click " + pkg + (consumed ? " -> reverse (consumed)" : " -> normal launch")
-                        + " by " + RectFSpringAnimHook.who());
+                xp.log(Log.INFO, TAG, "ENGINE icon click " + pkg + (consumed ? " -> reverse (consumed)" : " -> normal launch"));
                 if (consumed) return null;
             } catch (Throwable t) {
                 xp.log(Log.ERROR, TAG, "icon click check failed", t);

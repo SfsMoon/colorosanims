@@ -10,6 +10,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.view.MotionEvent;
+import android.view.SurfaceControl;
 import android.view.View;
 import android.view.WindowManager;
 
@@ -18,7 +19,9 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.WeakHashMap;
 
@@ -27,6 +30,7 @@ import io.github.colorosanims.engine.MotionState;
 import io.github.colorosanims.physics.FlingVelocity;
 import io.github.colorosanims.physics.RectSpringAnimator;
 import io.github.colorosanims.physics.SpringPreset;
+import io.github.colorosanims.physics.WindowAlpha;
 import io.github.libxposed.api.XposedModule;
 
 /**
@@ -69,10 +73,15 @@ public final class RectFSpringAnimHook {
 
     /** Package of the app being closed by the remote-close path, set while Pixel builds that animation. */
     private static final ThreadLocal<String> REMOTE_CLOSE_PKG = new ThreadLocal<>();
-    /** How long a close Pixel wants dead stays on screen waiting for a launch to take it over. */
+    /**
+     * How long a close Pixel wants dead stays on screen waiting for a launch to take it over. Plumbing bridge: Pixel
+     * ends the remote close before the launch that replaces it starts; ColorOS merges them (REMOTE_MERGE).
+     */
     private static final long TAKEOVER_WINDOW_MS = 220;
-    /** Extra touch slop around the flying window / icon for the reverse tap, dp. */
-    private static final float REVERSE_TOUCH_SLOP_DP = 24f;
+    /** Set while Pixel's InputConsumerProxy runs its touch-down callback (initInputConsumerIfNeeded(true)). */
+    private static final ThreadLocal<Boolean> TOUCH_DOWN = new ThreadLocal<>();
+    /** Set while Pixel's FloatingIconView.fastFinish runs (a touch on the launcher during the close). */
+    private static final ThreadLocal<Boolean> FAST_FINISH = new ThreadLocal<>();
 
     private final XposedModule xp;
     private final ClassLoader cl;
@@ -96,8 +105,6 @@ public final class RectFSpringAnimHook {
     private MotionEvent heldDown;
     private float heldX, heldY;
     private Method mGetRunningTask, mResumeLastTask, mFinishToHome, mSetEndTarget;
-    /** Handlers whose resumeLastTask() already ran (by Pixel or by us). */
-    private final Map<Object, Boolean> resumedHandlers = new WeakHashMap<>();
     private Object lastTaskTarget;
     private Method mGetEndTarget;
     /** ColorOS SWIPE_BREAK_LAUNCH: a new gesture that caught an opening window. */
@@ -215,7 +222,6 @@ public final class RectFSpringAnimHook {
             if (result instanceof Object[] && ((Object[]) result).length > 0 && ((Object[]) result)[0] != null) {
                 animHandlers.put(((Object[]) result)[0], chain.getThisObject());
             }
-            xp.log(Log.INFO, TAG, "DIAG createWindowAnimationToHome handler=" + id(chain.getThisObject()) + " by " + who());
             return result;
         });
         for (Method m : handler.getDeclaredMethods()) {
@@ -240,7 +246,6 @@ public final class RectFSpringAnimHook {
             return chain.proceed();
         });
 
-        // Track the real resume (Pixel's own state machine) so the safety net never double-finishes.
         xp.hook(mResumeLastTask).intercept(chain -> {
             final Object h = chain.getThisObject();
             if (retired.containsKey(h)) {
@@ -248,10 +253,6 @@ public final class RectFSpringAnimHook {
                 xp.log(Log.INFO, TAG, "ENGINE resumeLastTask skipped: handler " + id(h) + " handed its recents animation on");
                 return null;
             }
-            synchronized (resumedHandlers) {
-                resumedHandlers.put(h, Boolean.TRUE);
-            }
-            xp.log(Log.INFO, TAG, "DIAG resumeLastTask handler=" + id(h) + " by " + who());
             return chain.proceed();
         });
 
@@ -420,8 +421,6 @@ public final class RectFSpringAnimHook {
                     swallowTouch.put(proxyObj, Boolean.TRUE);
                     return true;
                 }
-                xp.log(Log.INFO, TAG, "DIAG proxy DOWN proxy=" + id(chain.getThisObject()) + " t=" + ev.getEventTime()
-                        + " down=" + ev.getDownTime() + " xy=" + (int) ev.getRawX() + "," + (int) ev.getRawY());
                 final Driver d = driverForProxy(chain.getThisObject());
                 if (d != null && !d.ended) {
                     // ColorOS arms the reverse on the ORIGINAL icon the window flies into (OplusFloatingIconView
@@ -455,16 +454,32 @@ public final class RectFSpringAnimHook {
             return chain.proceed();
         });
         for (Method m : proxy.getDeclaredMethods()) {
-            if (m.getName().equals("onInputConsumerEvent") || m.getName().equals("initInputConsumerIfNeeded")) {
-                xp.deoptimize(m);
-            }
+            if (m.getName().equals("onInputConsumerEvent")) xp.deoptimize(m);
         }
+        // Pixel's touch-down callback (AbsSwipeUpHandler → endRunningWindowAnim) runs from here on ACTION_DOWN.
+        xp.hook(Reflect.method(proxy, "initInputConsumerIfNeeded", boolean.class)).intercept(chain -> {
+            if (!Boolean.TRUE.equals(chain.getArg(0))) return chain.proceed();
+            TOUCH_DOWN.set(Boolean.TRUE);
+            try {
+                return chain.proceed();
+            } finally {
+                TOUCH_DOWN.set(Boolean.FALSE);
+            }
+        });
+        // Pixel's ListenerView: any touch on the launcher fast-finishes the floating icon (→ RectFSpringAnim.end()).
+        final Class<?> floatingIcon = cl.loadClass("com.android.launcher3.views.FloatingIconView");
+        xp.hook(Reflect.method(floatingIcon, "fastFinish")).intercept(chain -> {
+            FAST_FINISH.set(Boolean.TRUE);
+            try {
+                return chain.proceed();
+            } finally {
+                FAST_FINISH.set(Boolean.FALSE);
+            }
+        });
         final Method endRunning = Reflect.method(handler, "endRunningWindowAnim", boolean.class);
         xp.hook(endRunning).intercept(chain -> {
             final Driver d = driverFor(chain.getThisObject());
-            xp.log(Log.INFO, TAG, "DIAG endRunningWindowAnim handler=" + id(chain.getThisObject()) + " cancel=" + chain.getArg(0)
-                    + " driver=" + (d != null) + " by " + who());
-            if (d != null && !d.ended && d.animator.isRunning() && calledFromTouchDown()) {
+            if (d != null && !d.ended && d.animator.isRunning() && Boolean.TRUE.equals(TOUCH_DOWN.get())) {
                 // ColorOS: a touch never ends the running window animation (i3.R); Pixel's touch-down
                 // callback does. Let the spring fly on; the touch itself still reaches the launcher.
                 xp.log(Log.INFO, TAG, "ENGINE keep window anim on touch-down (" + (d.reversing ? "reversing"
@@ -563,42 +578,8 @@ public final class RectFSpringAnimHook {
         return null;
     }
 
-    /** Compact Pixel call chain for diagnostics: launcher/quickstep frames only. */
-    static String who() {
-        final StringBuilder sb = new StringBuilder();
-        int n = 0;
-        for (StackTraceElement e : new Throwable().getStackTrace()) {
-            final String c = e.getClassName();
-            if (c.startsWith("io.github.colorosanims") || c.startsWith("io.github.libxposed")
-                    || c.startsWith("org.lsposed") || c.startsWith("java.") || c.startsWith("LSP")
-                    || c.contains("Hooker") || c.startsWith("dalvik.")) continue;
-            if (!(c.startsWith("com.android.") || c.startsWith("android.view.") || c.startsWith("android.os.Handler"))) continue;
-            final String simple = c.substring(c.lastIndexOf('.') + 1);
-            sb.append(n == 0 ? "" : " < ").append(simple).append('.').append(e.getMethodName());
-            if (++n >= 12) break;
-        }
-        return sb.toString();
-    }
-
     static String id(Object o) {
         return o == null ? "null" : Integer.toHexString(System.identityHashCode(o));
-    }
-
-    /** Pixel's ListenerView touch → FloatingIconView.fastFinish → RectFSpringAnim.end(). */
-    private static boolean calledFromFastFinish() {
-        for (StackTraceElement e : new Throwable().getStackTrace()) {
-            if (e.getMethodName().equals("fastFinish") && e.getClassName().endsWith("FloatingIconView")) return true;
-        }
-        return false;
-    }
-
-    /** Pixel's touch-down callback is AbsSwipeUpHandler.lambda$new$N → endRunningWindowAnim. */
-    private static boolean calledFromTouchDown() {
-        for (StackTraceElement e : new Throwable().getStackTrace()) {
-            if (e.getClassName().startsWith(SWIPE_HANDLER) && e.getMethodName().startsWith("lambda$new$")) return true;
-            if (e.getMethodName().equals("invalidateHandler") || e.getMethodName().equals("onActivityRestartAttempt")) return false;
-        }
-        return false;
     }
 
     /** Handlers whose recents animation now also carries a parallel launch (ParallelOpenHook). */
@@ -758,7 +739,7 @@ public final class RectFSpringAnimHook {
         if (old != null) old.endExternally("restart");
 
         final Object handler = animHandlers.get(anim);
-        final boolean gesture = handler != null || isGestureCaller();
+        final boolean gesture = handler != null; // created by AbsSwipeUpHandler.createWindowAnimationToHome
         final SpringPreset preset = gesture ? SpringPreset.SWIPE_TO_HOME : SpringPreset.REMOTE_CLOSE;
         final String pkg = gesture ? gesturePackage(handler) : animPackages.get(anim);
 
@@ -794,9 +775,13 @@ public final class RectFSpringAnimHook {
                 s.alpha = 1f;
                 s.iconness = 0f;
             }
+            s.preset = preset;
             FlingVelocity.apply(velocityPxPerMs, s.rect, target, screenHeight(handler), s);
             d.animator.startFrom(s, target, preset);
         } else if (inherited != null) {
+            // ColorOS reverses the interrupted open (ReverseSource): its window keeps fading by the open's nf8.a window
+            // on the remapped progress.
+            d.reverseAlphaFrom(inherited, target.width());
             d.animator.startFrom(inherited, target, preset);
         } else {
             final PointF v = velocityPxPerMs == null ? new PointF()
@@ -814,18 +799,6 @@ public final class RectFSpringAnimHook {
                 + target.toShortString() + " fling=" + velocityPxPerMs + (inherited != null ? " (inherited " + inherited + ")" : "") + (handler != null ? " (gesture " + id(handler) + ")" : ""));
     }
 
-    private static boolean isGestureCaller() {
-        for (StackTraceElement e : new Throwable().getStackTrace()) {
-            final String c = e.getClassName();
-            if (c.startsWith(QTM)) return false;
-            if (c.startsWith(SWIPE_HANDLER) || c.startsWith("com.android.quickstep.LauncherSwipeHandler")
-                    || c.startsWith("com.android.quickstep.SwipeUpAnimationLogic")) {
-                return true;
-            }
-        }
-        return true;
-    }
-
     private static List<Object> listeners(Field listField, Object owner) {
         try {
             final List<?> src = (List<?>) listField.get(owner);
@@ -841,6 +814,91 @@ public final class RectFSpringAnimHook {
         } catch (Throwable t) {
             xp.log(Log.WARN, TAG, "listener " + m.getName() + " threw", t);
         }
+    }
+
+    // ------------------------------------------------------------------------------------ Pixel runners
+
+    /**
+     * Pixel's per-frame window renderer of a close: {@code SwipeUpAnimationLogic.SpringAnimationRunner} (swipe home) or a
+     * {@code remoteanimations.SpringAnimRunner} (remote close). Both map the corner radius from the progress between
+     * a start and an end radius and fade the window by their own curve; we feed both from the ColorOS spring.
+     */
+    private static final class Runner {
+        final boolean home;
+        final Field fStart, fEnd, fTargets;
+        final Map<Object, float[]> radii = Collections.synchronizedMap(new WeakHashMap<>());
+
+        Runner(boolean home, Field fStart, Field fEnd, Field fTargets) {
+            this.home = home;
+            this.fStart = fStart;
+            this.fEnd = fEnd;
+            this.fTargets = fTargets;
+        }
+
+        /**
+         * ColorOS drives the corner radius with its own spring channel (radius 400/1.0); Pixel maps it from the width
+         * progress ({@code mapRange(progress, start, end)}). Collapsing both ends onto the channel value feeds it.
+         */
+        void radiusFromChannel(Object l, float iconness) {
+            try {
+                float[] r = radii.get(l);
+                if (r == null) {
+                    r = new float[]{fStart.getFloat(l), fEnd.getFloat(l)};
+                    radii.put(l, r);
+                }
+                final float c = Math.max(0f, Math.min(1f, iconness));
+                final float v = r[0] + (r[1] - r[0]) * c;
+                fStart.setFloat(l, v);
+                fEnd.setFloat(l, v);
+            } catch (Throwable ignored) {
+            }
+        }
+
+        /** Leashes of the closing app targets (mode CLOSING) the remote runner fades. */
+        Set<SurfaceControl> closingLeashes(Object l) {
+            final Set<SurfaceControl> out = new HashSet<>();
+            if (fTargets == null) return out;
+            try {
+                final Object[] targets = (Object[]) fTargets.get(l);
+                if (targets == null) return out;
+                for (Object t : targets) {
+                    if (t == null || t.getClass().getField("mode").getInt(t) != Targets.MODE_CLOSING) continue;
+                    final Object leash = t.getClass().getField("leash").get(t);
+                    if (leash instanceof SurfaceControl) out.add((SurfaceControl) leash);
+                }
+            } catch (Throwable ignored) {
+            }
+            return out;
+        }
+    }
+
+    private Runner homeRunner, remoteRunner;
+    private Class<?> homeRunnerCls, remoteRunnerCls;
+
+    private Runner runnerOf(Object l) {
+        try {
+            if (homeRunnerCls == null) {
+                homeRunnerCls = cl.loadClass("com.android.quickstep.SwipeUpAnimationLogic$SpringAnimationRunner");
+                remoteRunnerCls = cl.loadClass("com.android.launcher3.remoteanimations.SpringAnimRunner");
+            }
+            if (homeRunnerCls.isInstance(l)) {
+                if (homeRunner == null) {
+                    homeRunner = new Runner(true, Reflect.field(homeRunnerCls, "mStartRadius"),
+                            Reflect.field(homeRunnerCls, "mEndRadius"), null);
+                }
+                return homeRunner;
+            }
+            if (remoteRunnerCls.isInstance(l)) {
+                if (remoteRunner == null) {
+                    remoteRunner = new Runner(false, Reflect.field(remoteRunnerCls, "startRadius"),
+                            Reflect.field(remoteRunnerCls, "endRadius"), Reflect.field(remoteRunnerCls, "appTargets"));
+                }
+                return remoteRunner;
+            }
+        } catch (Throwable t) {
+            xp.log(Log.WARN, TAG, "close runner lookup failed", t);
+        }
+        return null;
     }
 
     // ------------------------------------------------------------------------------------ driver
@@ -923,16 +981,6 @@ public final class RectFSpringAnimHook {
             }
             xp.log(Log.INFO, TAG, "ENGINE original icon of " + pkg + ": " + iconBounds.toShortString()
                     + (best != null ? " (" + best.getClass().getSimpleName() + ")" : " (target rect)"));
-        }
-
-        boolean hit(float x, float y) {
-            final float slop = REVERSE_TOUCH_SLOP_DP * Resources.getSystem().getDisplayMetrics().density;
-            final RectF r = new RectF(animator.getCurrentRect());
-            r.inset(-slop, -slop);
-            if (r.contains(x, y)) return true;
-            final RectF icon = new RectF(targetRef);
-            icon.inset(-slop, -slop);
-            return icon.contains(x, y);
         }
 
         private void unregisterInputConsumer() {
@@ -1019,7 +1067,12 @@ public final class RectFSpringAnimHook {
 
         @Override public boolean isActive() { return animator.isRunning() && !ended; }
 
-        @Override public void snapshot(MotionState out) { animator.snapshot(out); }
+        @Override
+        public void snapshot(MotionState out) {
+            animator.snapshot(out);
+            // A tap-reverse keeps the close listener (and its alpha scene) on the close progress scale.
+            if (reversing) out.preset = closePreset();
+        }
 
         @Override
         public void interrupt() {
@@ -1056,12 +1109,11 @@ public final class RectFSpringAnimHook {
          */
         void pixelWantsEnd(String why, boolean cancel) {
             if (ended) return;
-            xp.log(Log.INFO, TAG, "DIAG Pixel " + why + " on " + pkg + " handler=" + id(handler) + " reversing=" + reversing + " by " + who());
             if (handler != null && animator.isRunning() && (parallelOpen.containsKey(handler) || retired.containsKey(handler))) {
                 xp.log(Log.INFO, TAG, "ENGINE ignore Pixel " + why + " on " + pkg + ": it lands on its own (parallel launch)");
                 return;
             }
-            if (!reversing && animator.isRunning() && calledFromFastFinish()) {
+            if (!reversing && animator.isRunning() && Boolean.TRUE.equals(FAST_FINISH.get())) {
                 // Pixel's ListenerView fast-finishes the floating icon on any touch; ColorOS lets it land.
                 xp.log(Log.INFO, TAG, "ENGINE ignore fastFinish on " + pkg + (downForReverse ? " (armed, reverse refused)" : " (touch elsewhere)"));
                 return;
@@ -1093,38 +1145,54 @@ public final class RectFSpringAnimHook {
         public void onUpdate(RectSpringAnimator a, RectF rect, float progress) {
             if (reversing && !takenOver) followShift(rect.width());
             pixelCurrentRect.set(rect);
+            final float windowAlpha = windowAlpha(rect.width());
             for (Object l : listeners(fOnUpdateListeners, anim)) {
-                radiusFromChannel(l, a);
-                invokeQuietly(mListenerOnUpdate, l, pixelCurrentRect, progress);
+                final Runner runner = runnerOf(l);
+                if (runner == null) {
+                    invokeQuietly(mListenerOnUpdate, l, pixelCurrentRect, progress);
+                    continue;
+                }
+                runner.radiusFromChannel(l, a.radius.getValue());
+                // ColorOS ko4.f: the icon surface under a closing (or reversing) window stays opaque.
+                AlphaHook.ICON.set(WindowAlpha.icon(false, false, windowAlpha));
+                if (runner.home) AlphaHook.HOME_ALPHA.set(windowAlpha);
+                else AlphaHook.REMOTE.set(new AlphaHook.Remote(runner.closingLeashes(l), windowAlpha));
+                try {
+                    invokeQuietly(mListenerOnUpdate, l, pixelCurrentRect, progress);
+                } finally {
+                    AlphaHook.ICON.remove();
+                    AlphaHook.HOME_ALPHA.remove();
+                    AlphaHook.REMOTE.remove();
+                }
             }
         }
 
-        private Field fStartRad, fEndRad;
-        private float startRad = Float.NaN, endRad;
+        // ---- window alpha (ColorOS nf8.a)
 
-        /**
-         * ColorOS drives the corner radius with its own spring channel (radius 400/1.0), Pixel's window-to-home runner
-         * maps it from the width progress (mapRange(progress, mStartRadius, mEndRadius)). Feed it the channel value by
-         * collapsing both ends onto it.
-         */
-        private void radiusFromChannel(Object l, RectSpringAnimator a) {
-            if (!l.getClass().getName().endsWith("SwipeUpAnimationLogic$SpringAnimationRunner")) return;
-            try {
-                if (fStartRad == null) {
-                    fStartRad = Reflect.field(l.getClass(), "mStartRadius");
-                    fEndRad = Reflect.field(l.getClass(), "mEndRadius");
-                }
-                if (Float.isNaN(startRad)) {
-                    startRad = fStartRad.getFloat(l);
-                    endRad = fEndRad.getFloat(l);
-                }
-                final float iconness = Math.max(0f, Math.min(1f, a.radius.getValue()));
-                final float r = startRad + (endRad - startRad) * iconness;
-                fStartRad.setFloat(l, r);
-                fEndRad.setFloat(l, r);
-            } catch (Throwable t) {
-                startRad = Float.NaN;
+        /** Interrupted open this close reverses (ColorOS ReverseSource): its scene and progress at the takeover. */
+        private SpringPreset reversedPreset;
+        private float reversedA0, reversedFromWidth, reversedToWidth;
+
+        void reverseAlphaFrom(MotionState inherited, float targetWidth) {
+            if (inherited.preset == null || inherited.preset.windowAlpha == null || !inherited.preset.opening) return;
+            reversedPreset = inherited.preset;
+            reversedA0 = inherited.progress;
+            reversedFromWidth = inherited.rect.width();
+            reversedToWidth = targetWidth;
+        }
+
+        private float windowAlpha(float width) {
+            if (reversedPreset != null) {
+                return WindowAlpha.window(reversedPreset,
+                        WindowAlpha.reversedProgress(reversedA0, width, reversedFromWidth, reversedToWidth));
             }
+            // A tap-reverse keeps the close listener and its progress scale (ColorOS ej2 / hj2 D0).
+            return WindowAlpha.window(animator.getPreset() == SpringPreset.OPEN ? closePreset() : animator.getPreset(),
+                    animator.progress());
+        }
+
+        private SpringPreset closePreset() {
+            return handler != null ? SpringPreset.SWIPE_TO_HOME : SpringPreset.REMOTE_CLOSE;
         }
 
         @Override
@@ -1165,7 +1233,6 @@ public final class RectFSpringAnimHook {
             }
             if (reversing) {
                 xp.log(Log.INFO, TAG, "ENGINE REVERSE-TO-OPEN " + pkg + " landed, gesture ends as LAST_TASK");
-                mainHandler.postDelayed(this::resumeFallback, 400);
                 return;
             }
             if (homeFinishDeferred && handler != null) {
@@ -1175,24 +1242,6 @@ public final class RectFSpringAnimHook {
                 } catch (Throwable t) {
                     xp.log(Log.ERROR, TAG, "deferred finish-to-home failed", t);
                 }
-            }
-        }
-
-        /** Safety net: Pixel's state machine should have resumed the task by now. */
-        private void resumeFallback() {
-            try {
-                final boolean resumed;
-                synchronized (resumedHandlers) {
-                    resumed = resumedHandlers.containsKey(handler);
-                }
-                if (!resumed && fRecentsController.get(handler) != null && !fAnimationCanceled.getBoolean(handler)) {
-                    xp.log(Log.WARN, TAG, "ENGINE " + pkg + ": gesture did not resume by itself, calling resumeLastTask()");
-                    mResumeLastTask.invoke(handler);
-                } else {
-                    xp.log(Log.INFO, TAG, "ENGINE REVERSE-TO-OPEN " + pkg + " done (LAST_TASK)");
-                }
-            } catch (Throwable t) {
-                xp.log(Log.ERROR, TAG, "resume fallback failed", t);
             }
         }
 

@@ -830,3 +830,52 @@ Launcher Evolved setup) was forced to 0 for the whole close (`Applying blur: 0` 
 keeps that blur. Content engine open/close/reverse/break all fired with blur + zoom; no errors. Visibility note: during
 an open the icons fade out (alpha → 0) on the same spring as the blur, and the wallpaper is covered by the growing app,
 so both effects mostly read on the close.
+
+## v0.11.0 — polish: audit against ColorOS, Google curves out of the transitions
+
+0.10.1 confirmed on device (after a reboot). Full audit of the module against the decompiled OplusLauncher, looking for
+anything still driven by Pixel logic instead of the ColorOS engine:
+
+- **Window alpha** — ColorOS never fades an app window by time or by an interpolator. Every icon transition listener
+  sets `surfaceParams.b = nf8.a(surfaceParams, opening, targetAlpha)`: a linear window over the spring progress
+  (`hj2`: `z0 = getValidProgress(width, start, target)` bounded 0..1) — open `o7a.x` {0.2, 0.5} on `p`, swipe home
+  `ym9.H` {0.3, 0.6} and remote close `n7a.x` {0.1, 0.4} on `1 − p`. The spring's alpha channel (`f4`) is used only for
+  widgets (`pow(f4, 1.4)` / `pow(f4, 1.6)`) and icon-extended surfaces. Pixel used `HomeAnimationFactory.getWindowAlpha`
+  (ACCELERATE_1_5 up to `mAlphaEndProgress`), the same inline in `remoteanimations.SpringAnimRunner`, and the open's
+  `mIconAlpha` (LINEAR 25..75 ms of the 500 ms timeline, window = 1 − icon); our open used the alpha channel.
+  Now `WindowAlpha` (nf8.a port) feeds all of them: `AlphaHook` overrides `getWindowAlpha`, the closing leash's
+  `SurfaceProperties.setAlpha` inside `SpringAnimRunner`, and the open's `mIconAlpha` prop — only around our own frame
+  dispatch (thread-local).
+- **Icon alpha** — `ko4.f` (re-decompiled with `--show-bad-code`): the icon surface is opaque (1) under the window;
+  only an open continued from a break param (`ch7`: `y2c.m`) hides it once the window is > 15 % opaque. Pixel fades
+  the floating icon in by `clampToProgress(LINEAR, p, 0, 0.9)` (close) / out with the window (open). `AlphaHook`
+  overrides `FloatingIconView.update`'s alpha during our frames. Layering checked: Shell keeps the app above the
+  launcher in both open and close transitions, so the floating icon is under the window like the ColorOS icon surface.
+- **No-icon swipe home** — ColorOS (`homeAnimationFactory.e()` false): window alpha = 1 − progress; kept for Pixel's
+  non-icon factory.
+- **Reverse keeps the close's alpha** — ColorOS `ej2` reverseToOpen reuses the same `nj2` and listener: `A0 = z0`,
+  `D0 = true`, progress remapped A0 → 0 over current → full rect. So a reversed close keeps fading by the close window;
+  an open taking over a remote close, or a back taking over an opening window, continues the interrupted animation's
+  window on the remapped progress (`WindowAlpha.reversedProgress`; `MotionState.preset/progress`).
+- **Remote close corner radius** — `SpringAnimRunner` mapped `mapRange(progress, startRadius, endRadius)`; now fed the
+  radius channel like the swipe-home runner (both ends collapsed onto `lerp(start, end, iconness)`).
+- **copyNextAnimState** (`nj2.g`) — the next animation inherits all seven channels' value and velocity, evaluated one
+  frame ahead (`k8a.a(RefreshRateTracker.getSingleFrameMs)`). We now carry the radius and alpha velocities and
+  predict one measured frame ahead (`Spring.predict`).
+- **Rest thresholds** — `nj2` minimum visible changes: centerX 0.1, rectY 1, width 1, radio 0.005, alpha 0.05,
+  rotate 0.05 (radius 1 px; ours is 0..1 iconness, kept at 0.002). The alpha start delay applies in both directions
+  (`k8a.h = mAlphaStartDelay`).
+- **Tracking ratio** — `nf8.g`: `mapToRange(icon.top, firstScreenTop, hotseatBottom − 200, 0, 0.5)` from
+  `WorkspaceBoundsQueryUtil` (first page top, hotseat bottom). Was approximated from the display height; now read from
+  the launcher's layout (transform-free, so the content scale does not skew it).
+- **Stack-trace heuristics removed** — gesture vs remote close is decided by the creating handler
+  (`createWindowAnimationToHome`) only; Pixel's touch-down callback is recognised by hooking
+  `InputConsumerProxy.initInputConsumerIfNeeded(true)` (where it runs), the floating icon fast-finish by hooking
+  `FloatingIconView.fastFinish`, instead of walking the call stack on every call.
+- **Removed** — the reverse `resumeLastTask` safety net (never fired in any device log: Pixel's state machine resumes
+  by itself), the unused window-hit test, all DIAG logs and call-chain dumps.
+- **Kept, by design** — `TAKEOVER_WINDOW_MS` (Pixel ends a remote close before the launch that replaces it starts;
+  ColorOS merges them — 49 of 60 logged cases were taken over in that window), the engine's 160 ms grace snapshot,
+  the swipe-break settle guard (450 ms, never hit), the 1.5 s click freshness for parallel launches.
+- Version line also logged on `Launcher.onCreate` (`… launcher attached`): the `onPackageReady` line often only
+  reaches the LSPosed journal, not logcat.

@@ -49,7 +49,9 @@ public final class ContentAnimHook {
             final Object r = chain.proceed();
             engine.setLauncher(chain.getThisObject());
             dummy = new View((android.content.Context) chain.getThisObject());
-            xp.log(Log.INFO, TAG, "CONTENT launcher attached");
+            // Logged here too: the onPackageReady line is often only in the LSPosed journal, not in logcat.
+            xp.log(Log.INFO, TAG, "ColorOSAnims " + io.github.colorosanims.BuildConfig.VERSION_NAME + " ("
+                    + io.github.colorosanims.BuildConfig.VERSION_CODE + "): launcher attached");
             return r;
         });
 
