@@ -779,3 +779,15 @@ depends on the recents finish there.
 Fix (`shell/RecentsFinishHook`, scope `com.android.systemui`): during `finishInner(toHome=true)`, if `mState` and
 `mOpeningTasks` non-empty, `cleanUpTasksOnFinish` additionally reorders `mRecentsTask` (home) to the top and hides the
 merged app surfaces — the same thing Shell's own `mOpeningSeparateHome` branch does.
+
+## v0.9.1 — reverse hitbox = the target icon (ColorOS), not the flying window
+
+0.9.0 log: Shell finish fix fires on every merged-launch cycle; no "previous app" anymore. One cycle broke by Shell
+design: a launch while an earlier instant launch still sat on track 1 → `finish-for-sync … via a SLEEP proxy` (Shell
+force-finishes every running transition, no parallel). Left as is.
+User: "the window's hitbox feels huge". ColorOS installs the reverse listeners (`ai7` touch, `zh7` click) on the
+original icon the window flies into: `hi7` → `IconSurfaceSession.prepareForRecentAnimReverse` →
+`OplusFloatingIconView.prepareForRecentAnimReverse` → `mOriginalIcon` (`OplusBubbleTextView` / folder / card). Since
+0.5.12 we armed the reverse for a touch anywhere on the flying window (+24 dp) — early in the flight that is almost the
+whole screen. Now only the target icon rect (+24 dp) arms it; Pixel's `ListenerView.onControllerInterceptTouchEvent`
+returns false, so other touches reach what is under the finger (another icon → launch → parallel open).

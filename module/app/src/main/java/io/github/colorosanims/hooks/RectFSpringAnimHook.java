@@ -423,7 +423,10 @@ public final class RectFSpringAnimHook {
                         + " down=" + ev.getDownTime() + " xy=" + (int) ev.getRawX() + "," + (int) ev.getRawY());
                 final Driver d = driverForProxy(chain.getThisObject());
                 if (d != null && !d.ended) {
-                    d.downForReverse = d.reversing || (d.animator.isRunning() && d.hit(ev.getRawX(), ev.getRawY()));
+                    // ColorOS arms the reverse on the ORIGINAL icon the window flies into (OplusFloatingIconView
+                    // .prepareForRecentAnimReverse → mOriginalIcon → OplusBubbleTextView), not on the flying window: a
+                    // tap anywhere else goes to whatever is under the finger (another icon → launch).
+                    d.downForReverse = d.reversing || (d.animator.isRunning() && d.hitIcon(ev.getRawX(), ev.getRawY()));
                     if (d.downForReverse) xp.log(Log.INFO, TAG, "ENGINE down touch for reverse " + d.pkg);
                 }
             }
