@@ -879,3 +879,17 @@ anything still driven by Pixel logic instead of the ColorOS engine:
   the swipe-break settle guard (450 ms, never hit), the 1.5 s click freshness for parallel launches.
 - Version line also logged on `Launcher.onCreate` (`… launcher attached`): the `onPackageReady` line often only
   reaches the LSPosed journal, not logcat.
+
+## v0.11.1 — gesture-bar touches never reach the launcher during fly-home
+
+0.11.0 device log: "all apps opens instead of the animation" = a gesture-bar swipe while a window flew home (both times
+during a parallel launch). The touch reaches TouchInteractionHandler (held and replayed as a new gesture) **and** the
+launcher through the recents `InputConsumerProxy` (`InputProxyHandlerFactory` → `LauncherInputConsumer`); when the
+system gesture does not pilfer it, the launcher reads a swipe up on the workspace → ALL_APPS (`targetState: AllApps`
+15 ms after `gesture-bar swipe during fly-home`). ColorOS never hands nav-bar touches to the launcher. The proxy now
+swallows a touch sequence that starts in the gesture bar (`navigation_bar_gesture_height`) while a close flies home.
+The broken drawer blur in that log was this accidental all-apps opening on top of a running transition.
+
+Other findings: "animation skips" during very fast open → swipe = Shell `Don't know how to merge this transition`
+→ `onRecentsAnimationCanceled` (Shell limit, unchanged). The engine registry leaked launch handles whose animator was
+cancelled before it ran (dozens of `DISPLACE OPEN` at once); handles inactive for 2 s are now dropped on register.

@@ -412,6 +412,14 @@ public final class RectFSpringAnimHook {
                 if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) swallowTouch.remove(proxyObj);
                 return true;
             }
+            if (ev.getActionMasked() == MotionEvent.ACTION_DOWN && anyFlyingHome() != null && inGestureBar(ev, proxyObj)) {
+                // ColorOS: a touch on the gesture bar belongs to the system gesture only. Pixel would also feed it to the
+                // launcher through this proxy (LauncherInputConsumer) — a swipe up there opens all apps when the system
+                // gesture does not pilfer it. The new gesture is started from TouchInteractionHandler (held/replayed).
+                xp.log(Log.INFO, TAG, "ENGINE gesture-bar touch kept from the launcher while a window flies home");
+                swallowTouch.put(proxyObj, Boolean.TRUE);
+                return true;
+            }
             if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
                 final Driver rd = driverForProxy(proxyObj);
                 if (rd != null && rd.reversing && !rd.ended) {
@@ -540,6 +548,24 @@ public final class RectFSpringAnimHook {
             heldDown.recycle();
             heldDown = null;
         }
+    }
+
+    private int gestureBarHeight = -1;
+
+    /** The touch starts in the gesture navigation bar (the system swipe-up region). */
+    private boolean inGestureBar(MotionEvent ev, Object proxy) {
+        if (gestureBarHeight < 0) {
+            final Resources res = Resources.getSystem();
+            final int id = res.getIdentifier("navigation_bar_gesture_height", "dimen", "android");
+            gestureBarHeight = id > 0 ? res.getDimensionPixelSize(id) : Math.round(48f * res.getDisplayMetrics().density);
+        }
+        final Driver d = anyFlyingHome();
+        float screenH = Resources.getSystem().getDisplayMetrics().heightPixels;
+        try {
+            if (d != null && d.handler != null) screenH = fullWindowRect((Context) fHandlerContext.get(d.handler)).height();
+        } catch (Throwable ignored) {
+        }
+        return ev.getRawY() >= screenH - gestureBarHeight;
     }
 
     /** Any gesture close still flying home (not reversing). */

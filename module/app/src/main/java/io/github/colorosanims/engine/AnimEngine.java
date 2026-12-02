@@ -52,6 +52,9 @@ public final class AnimEngine {
 
     private final XposedModule xp;
     private final List<Handle> running = new ArrayList<>();
+    private final Map<Handle, Long> registeredAt = new java.util.IdentityHashMap<>();
+    /** An inactive handle older than this is considered dead. */
+    private static final long STALE_HANDLE_MS = 2000;
     private final Map<String, MotionState> recentOpen = new HashMap<>();
     private final Map<String, MotionState> recentClose = new HashMap<>();
     private int seq;
@@ -70,6 +73,17 @@ public final class AnimEngine {
     }
 
     public synchronized int register(Handle h) {
+        // Handles whose animation died without telling us (e.g. an animator cancelled before it started) are dropped
+        // once they are old and inactive, so they are not "displaced" in bulk later.
+        final long now = SystemClock.uptimeMillis();
+        for (Handle o : new ArrayList<>(running)) {
+            final Long at = registeredAt.get(o);
+            if (!o.isActive() && (at == null || now - at > STALE_HANDLE_MS)) {
+                running.remove(o);
+                registeredAt.remove(o);
+            }
+        }
+        registeredAt.put(h, now);
         running.add(h);
         final int id = ++seq;
         log("register #" + id + " " + h.kind() + " " + h.pkg() + " " + h.describe() + " (running=" + running.size() + ")");
@@ -82,6 +96,7 @@ public final class AnimEngine {
      */
     public synchronized void unregister(Handle h, MotionState last, boolean interrupted) {
         running.remove(h);
+        registeredAt.remove(h);
         if (interrupted && last != null && h.pkg() != null) {
             final MotionState copy = new MotionState();
             copy.copyFrom(last);
@@ -108,6 +123,7 @@ public final class AnimEngine {
             log("HANDOFF live " + opposite + " -> " + starting + " " + pkg + " from " + s);
             h.interrupt();
             running.remove(h);
+            registeredAt.remove(h);
             return s;
         }
         final Map<String, MotionState> recent = opposite == Kind.OPEN ? recentOpen : recentClose;
@@ -136,6 +152,7 @@ public final class AnimEngine {
             if (h == except || !pkg.equals(h.pkg())) continue;
             log("DISPLACE " + h.kind() + " " + pkg + " " + h.describe() + " by a new animation");
             running.remove(h);
+            registeredAt.remove(h);
             h.interrupt();
         }
     }
