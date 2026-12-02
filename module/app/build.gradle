@@ -3,6 +3,9 @@ plugins {
 }
 
 android {
+    buildFeatures {
+        buildConfig true
+    }
     namespace 'io.github.colorosanims'
     compileSdk 36
 
@@ -10,8 +13,8 @@ android {
         applicationId 'io.github.colorosanims'
         minSdk 34
         targetSdk 36
-        versionCode 38
-        versionName '0.9.2'
+        versionCode 39
+        versionName '0.10.0'
     }
 
     buildTypes {

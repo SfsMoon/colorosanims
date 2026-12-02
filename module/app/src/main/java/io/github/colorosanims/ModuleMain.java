@@ -29,7 +29,7 @@ public final class ModuleMain extends XposedModule {
         if (SYSTEMUI.equals(param.getPackageName()) && param.isFirstPackage()) {
             if (systemUiHooked) return;
             systemUiHooked = true;
-            log(Log.INFO, TAG, "SystemUI ready");
+            log(Log.INFO, TAG, "ColorOSAnims " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + "): SystemUI ready");
             try {
                 new RecentsFinishHook(this, param.getClassLoader()).install();
             } catch (Throwable t) {
@@ -41,7 +41,7 @@ public final class ModuleMain extends XposedModule {
         if (launcherHooked) return;
         launcherHooked = true;
 
-        log(Log.INFO, TAG, "Pixel Launcher ready, framework " + getFrameworkName() + " "
+        log(Log.INFO, TAG, "ColorOSAnims " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + "): Pixel Launcher ready, framework " + getFrameworkName() + " "
                 + getFrameworkVersion() + " (API " + getApiVersion() + ")");
         final ClassLoader cl = param.getClassLoader();
         AnimEngine.init(this);

@@ -801,3 +801,24 @@ Hotseat/Workspace (view whose tag's target package is the closing app, nearest t
 target rect) and its exact on-screen bounds are the hitbox; DOWN inside arms, a MOVE past the touch slop / CANCEL
 disarms, UP inside → reverse. Pixel's `ListenerView` fast-finish no longer reverses. Logs: `original icon of …`,
 `down on the original icon … armed`, `click on the original icon … -> reverse`.
+
+## v0.10.0 — ColorOS icon blur, wallpaper zoom springs, close corner radius from its channel
+
+0.9.2 confirmed (after a reboot — LSPosed had kept the old module dex in memory; module now logs its version on start).
+ColorOS, read first:
+- **Icon blur** — `kn5.h(open, …, k, ζ)` animates the depth controller's icon blur 0→1 (open) / 1→0 (close) with
+  `kn5.b(type)` = `zqb.g(type)`, i.e. the same spring as the content scale/alpha (o7a.z 420/1.0, ym9.z/n7a.z 300/1.0).
+  `WorkSpaceScrimView.setIconBlur(p)`: radius = (Kawase ? 260 : 80) · p · factor (factor 0.1→0.2 over p 0..0.01,
+  0.2→1 over 0.01..0.02, then 1), applied as a RenderEffect (Kawase r/3.25 ≈ gaussian 80). Ported in `ContentEngine`
+  as a third spring + `View.setRenderEffect(createBlurEffect)` on Workspace and Hotseat.
+- **Wallpaper zoom** — `OplusDepthController.startWallpaperAnimation` → `sendWallpaperCommand("oplus.wallpaper.animation")`:
+  `app_launch` scale 1.0→1.2 spring 50/1.0, `app_exit` 1.2→1.0 spring 40/1.0, pivot center. Pixel: `BaseDepthControllerImpl
+  .applyDepthAndBlur` → `WallpaperManager.setWallpaperZoomOut(token, max(depth, zoomOnly))` (0..1, the framework maps it
+  to the wallpaper's max scale). Ported as a spring on the zoom value (open → 1 at 50, close → 0 at 40); while the
+  engine owns it, Pixel's `setWallpaperZoomOut` calls get the engine value.
+- **No wallpaper blur** in those transitions on ColorOS (the icon blur replaces it): Pixel's `mapDepthToBlur` returns 0
+  while the content engine runs an app transition.
+- **Corner radius** — ColorOS `nj2` has a radius channel (400/1.0 in o7a/ym9/n7a); Pixel's `SpringAnimationRunner` maps
+  radius from the width progress (`mapRange(progress, mStartRadius, mEndRadius)`). The close now feeds Pixel the radius
+  channel (both ends set to `lerp(start, end, iconness)` before each update). Open already used it. Not portable:
+  ColorOS smooth (superellipse) corners / `SmoothRoundedManager` weights — SurfaceControl only has circular radii.

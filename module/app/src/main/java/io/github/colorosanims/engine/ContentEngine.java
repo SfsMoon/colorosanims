@@ -37,6 +37,17 @@ public final class ContentEngine implements Choreographer.FrameCallback {
     private final XposedModule xp;
     private final Spring scale = new Spring("contentScale", 0.0005f);
     private final Spring alpha = new Spring("contentAlpha", 0.002f);
+    /** ColorOS icon blur progress 0..1 (WorkSpaceScrimView.setIconBlur), same spring as scale/alpha (kn5.b → zqb.g). */
+    private final Spring blur = new Spring("iconBlur", 0.002f);
+    /**
+     * Wallpaper zoom 0..1 (Pixel setWallpaperZoomOut). ColorOS sends its wallpaper engine "oplus.wallpaper.animation":
+     * app_launch 1.0→1.2 spring 50/1.0, app_exit 1.2→1.0 spring 40/1.0 (OplusDepthController.getAnimationParams).
+     */
+    private final Spring zoom = new Spring("wallpaperZoom", 0.0005f);
+    private boolean zoomOwned;
+    private java.lang.reflect.Method mSetZoom;
+    /** Icon blur radius at progress 1, px (ColorOS non-Kawase path: 80; Kawase 260 ≈ gaussian 80). */
+    private static final float MAX_ICON_BLUR = 80f;
     private WeakReference<Object> launcherRef = new WeakReference<>(null);
     private Field fWorkspace, fHotseat;
 
@@ -48,6 +59,8 @@ public final class ContentEngine implements Choreographer.FrameCallback {
         this.xp = xp;
         scale.start(1f, 1f, 0f, 0);
         alpha.start(1f, 1f, 0f, 0);
+        blur.start(0f, 0f, 0f, 0);
+        zoom.start(0f, 0f, 0f, 0);
     }
 
     public static synchronized ContentEngine init(XposedModule xp) {
@@ -78,6 +91,7 @@ public final class ContentEngine implements Choreographer.FrameCallback {
 
     /** App opening (or a close reversing to open): content shrinks and fades away. */
     public void open(String why) {
+        wallpaper(1f, 50f, why);
         retarget(HIDDEN_SCALE, 0f, 420f, 1.0f, why);
     }
 
@@ -89,7 +103,10 @@ public final class ContentEngine implements Choreographer.FrameCallback {
         if (!active) {
             scale.start(HIDDEN_SCALE, HIDDEN_SCALE, 0f, 0);
             alpha.start(0f, 0f, 0f, 0);
+            blur.start(1f, 1f, 0f, 0);
         }
+        if (!zoomOwned) zoom.start(1f, 1f, 0f, 0); // the app covered the screen: wallpaper sits at the launch zoom
+        wallpaper(0f, 40f, why);
         retarget(1f, 1f, 300f, 1.0f, why);
     }
 
@@ -99,7 +116,10 @@ public final class ContentEngine implements Choreographer.FrameCallback {
         stopLoop();
         scale.start(1f, 1f, 0f, 0);
         alpha.start(1f, 1f, 0f, 0);
+        blur.start(0f, 0f, 0f, 0);
+        zoom.start(1f, 1f, 0f, 0);
         apply(true);
+        zoomOwned = false; // app covers the screen; Pixel's depth keeps the wallpaper zoomed behind it
         active = false;
         log("settle behind app (" + why + ")");
     }
@@ -109,18 +129,24 @@ public final class ContentEngine implements Choreographer.FrameCallback {
         final float k = s > 0f ? stiffness / (s * s) : stiffness;
         scale.setConfig(k, damping);
         alpha.setConfig(k, damping);
+        blur.setConfig(k, damping);
+        final float toBlur = toScale < 1f ? 1f : 0f;
         if (!active) {
             scale.start(scale.getValue(), toScale, scale.getVelocity(), 0);
             alpha.start(alpha.getValue(), toAlpha, alpha.getVelocity(), 0);
+            blur.start(blur.getValue(), toBlur, blur.getVelocity(), 0);
         } else {
             scale.retarget(toScale);
             alpha.retarget(toAlpha);
+            blur.retarget(toBlur);
         }
         active = true;
         log(why + ": scale " + fmt(scale.getValue()) + "→" + toScale + ", alpha " + fmt(alpha.getValue()) + "→" + toAlpha);
         if (s == 0f) {
             scale.finish();
             alpha.finish();
+            blur.finish();
+            zoom.finish();
             apply(false);
             finishIfAtRest();
             return;
@@ -141,6 +167,8 @@ public final class ContentEngine implements Choreographer.FrameCallback {
         dt = Math.min(Math.max(dt, 0), MAX_FRAME_MS);
         boolean any = scale.step(dt);
         any |= alpha.step(dt);
+        any |= blur.step(dt);
+        any |= zoom.step(dt);
         apply(false);
         if (any) {
             Choreographer.getInstance().postFrameCallback(this);
@@ -155,6 +183,7 @@ public final class ContentEngine implements Choreographer.FrameCallback {
         // Back at normal: hand the views back to Pixel (pivots restored).
         if (scale.getTarget() == 1f && alpha.getTarget() == 1f) {
             apply(true);
+            if (zoom.getTarget() == 0f) zoomOwned = false; // wallpaper back at rest: Pixel's depth owns it again
             active = false;
             log("content back to normal");
         }
@@ -189,11 +218,72 @@ public final class ContentEngine implements Choreographer.FrameCallback {
         if (launcher == null) return;
         final float sc = scale.getValue();
         final float al = Math.max(0f, Math.min(1f, alpha.getValue()));
-        apply(view(launcher, fWorkspace), sc, al, resetPivot);
-        apply(view(launcher, fHotseat), sc, al, resetPivot);
+        final float radius = resetPivot ? 0f : blurRadius(blur.getValue());
+        apply(view(launcher, fWorkspace), sc, al, resetPivot, radius);
+        apply(view(launcher, fHotseat), sc, al, resetPivot, radius);
+        if (zoomOwned) setZoom(launcher, Math.max(0f, Math.min(1f, zoom.getValue())));
     }
 
-    private static void apply(View v, float sc, float al, boolean resetPivot) {
+    /** ColorOS WorkSpaceScrimView.setIconBlur: radius = max · p · factor, factor ramps 0.1→0.2→1 over p 0..0.02. */
+    private static float blurRadius(float p) {
+        p = Math.max(0f, Math.min(1f, p));
+        final float factor;
+        if (p >= 0.01f && p <= 0.02f) factor = 0.2f + (p - 0.01f) / 0.01f * 0.8f;
+        else if (p < 0.01f) factor = 0.1f + p / 0.01f * 0.1f;
+        else factor = 1f;
+        return Math.min(MAX_ICON_BLUR, MAX_ICON_BLUR * p * factor);
+    }
+
+    private void wallpaper(float to, float stiffness, String why) {
+        final float s = durationScale();
+        zoom.setConfig(s > 0f ? stiffness / (s * s) : stiffness, 1.0f);
+        if (!zoomOwned) {
+            zoom.start(zoom.getValue(), to, zoom.getVelocity(), 0);
+            zoomOwned = true;
+        } else {
+            zoom.retarget(to);
+        }
+        log("wallpaper zoom → " + to + " (" + why + ")");
+    }
+
+    /** True while the module drives the wallpaper zoom (Pixel's depth writes are overridden). */
+    public boolean ownsWallpaperZoom() {
+        return zoomOwned;
+    }
+
+    public float wallpaperZoom() {
+        return Math.max(0f, Math.min(1f, zoom.getValue()));
+    }
+
+    /** Launcher app transition in progress (scale/alpha/blur owned by the engine). */
+    public boolean isActive() {
+        return active;
+    }
+
+    private void setZoom(Object launcher, float z) {
+        try {
+            final android.os.IBinder token = ((android.app.Activity) launcher).getWindow().getDecorView().getWindowToken();
+            if (token == null) return;
+            final Object wm = android.app.WallpaperManager.getInstance((android.content.Context) launcher);
+            if (mSetZoom == null) {
+                mSetZoom = wm.getClass().getMethod("setWallpaperZoomOut", android.os.IBinder.class, float.class);
+            }
+            ZOOM_SELF.set(Boolean.TRUE);
+            try {
+                mSetZoom.invoke(wm, token, z);
+            } finally {
+                ZOOM_SELF.set(Boolean.FALSE);
+            }
+        } catch (Throwable t) {
+            xp.log(Log.WARN, TAG, "CONTENT wallpaper zoom failed", t);
+            zoomOwned = false;
+        }
+    }
+
+    /** Set while the engine itself calls setWallpaperZoomOut (the hook lets these through). */
+    public static final ThreadLocal<Boolean> ZOOM_SELF = new ThreadLocal<>();
+
+    private static void apply(View v, float sc, float al, boolean resetPivot, float blurRadius) {
         if (v == null) return;
         if (resetPivot) {
             v.resetPivot();
@@ -211,6 +301,10 @@ public final class ContentEngine implements Choreographer.FrameCallback {
         v.setScaleX(sc);
         v.setScaleY(sc);
         v.setTransitionAlpha(al);
+        // ColorOS icon blur (WorkSpaceScrimView backdrop RenderEffect over the icons); here directly on the content.
+        v.setRenderEffect(blurRadius > 0.5f
+                ? android.graphics.RenderEffect.createBlurEffect(blurRadius, blurRadius, android.graphics.Shader.TileMode.CLAMP)
+                : null);
     }
 
     private static View view(Object launcher, Field f) {

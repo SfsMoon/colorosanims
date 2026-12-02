@@ -84,6 +84,28 @@ public final class ContentAnimHook {
         for (Method m : reveal.getDeclaredMethods()) {
             if (m.getName().equals("start")) xp.deoptimize(m);
         }
+        // Wallpaper zoom: while the engine owns it (ColorOS app_launch / app_exit wallpaper spring) Pixel's depth
+        // controller writes are replaced by the engine's value.
+        try {
+            final Method setZoom = android.app.WallpaperManager.class.getMethod("setWallpaperZoomOut", android.os.IBinder.class, float.class);
+            xp.hook(setZoom).intercept(chain -> {
+                if (engine.ownsWallpaperZoom() && !Boolean.TRUE.equals(ContentEngine.ZOOM_SELF.get())) {
+                    return chain.proceed(new Object[]{chain.getArg(0), engine.wallpaperZoom()});
+                }
+                return chain.proceed();
+            });
+        } catch (Throwable t) {
+            xp.log(Log.WARN, TAG, "CONTENT wallpaper zoom hook unavailable", t);
+        }
+        // ColorOS blurs the icons during app open/close, not the wallpaper: Pixel's depth blur (backdrop blur behind
+        // the launcher window) is held at 0 while an app transition runs.
+        try {
+            final Class<?> depth = cl.loadClass("com.android.quickstep.util.BaseDepthControllerImpl");
+            final Method map = Reflect.method(depth, "mapDepthToBlur", float.class);
+            xp.hook(map).intercept(chain -> engine.isActive() ? 0f : chain.proceed());
+        } catch (Throwable t) {
+            xp.log(Log.WARN, TAG, "CONTENT depth blur hook unavailable", t);
+        }
         xp.log(Log.INFO, TAG, "Launcher content engine hooked");
     }
 

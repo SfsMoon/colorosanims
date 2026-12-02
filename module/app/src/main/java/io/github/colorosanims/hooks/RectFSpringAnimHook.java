@@ -1094,7 +1094,36 @@ public final class RectFSpringAnimHook {
             if (reversing && !takenOver) followShift(rect.width());
             pixelCurrentRect.set(rect);
             for (Object l : listeners(fOnUpdateListeners, anim)) {
+                radiusFromChannel(l, a);
                 invokeQuietly(mListenerOnUpdate, l, pixelCurrentRect, progress);
+            }
+        }
+
+        private Field fStartRad, fEndRad;
+        private float startRad = Float.NaN, endRad;
+
+        /**
+         * ColorOS drives the corner radius with its own spring channel (radius 400/1.0), Pixel's window-to-home runner
+         * maps it from the width progress (mapRange(progress, mStartRadius, mEndRadius)). Feed it the channel value by
+         * collapsing both ends onto it.
+         */
+        private void radiusFromChannel(Object l, RectSpringAnimator a) {
+            if (!l.getClass().getName().endsWith("SwipeUpAnimationLogic$SpringAnimationRunner")) return;
+            try {
+                if (fStartRad == null) {
+                    fStartRad = Reflect.field(l.getClass(), "mStartRadius");
+                    fEndRad = Reflect.field(l.getClass(), "mEndRadius");
+                }
+                if (Float.isNaN(startRad)) {
+                    startRad = fStartRad.getFloat(l);
+                    endRad = fEndRad.getFloat(l);
+                }
+                final float iconness = Math.max(0f, Math.min(1f, a.radius.getValue()));
+                final float r = startRad + (endRad - startRad) * iconness;
+                fStartRad.setFloat(l, r);
+                fEndRad.setFloat(l, r);
+            } catch (Throwable t) {
+                startRad = Float.NaN;
             }
         }
 
