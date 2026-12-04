@@ -240,7 +240,55 @@ public final class ContentEngine implements Choreographer.FrameCallback {
         final float radius = resetPivot || !iconBlurOn ? 0f : blurRadius(blur.getValue(), blurMax);
         apply(view(launcher, fWorkspace), sc, al, resetPivot, radius);
         apply(view(launcher, fHotseat), sc, al, resetPivot, radius);
+        if (resetPivot) restorePixelBlur();
         if (zoomOwned) setZoom(launcher, Math.max(0f, Math.min(1f, zoom.getValue())));
+    }
+
+    // ---- workspace RenderEffect ownership
+    // Pixel's LauncherDepthController.blurWorkspaceDepthTargets writes the same View.setRenderEffect on Workspace and
+    // Hotseat on every depth frame (blur behind all apps / overview, null otherwise). One owner at a time: while the
+    // engine runs a transition the icon blur is ours (re-applied after Pixel's write); when it ends Pixel's own state is
+    // re-applied instead of clearing it (that cleared the all-apps blur).
+
+    private Object depthController;
+    private java.lang.reflect.Method mBlurTargets;
+    private boolean restoring;
+
+    /** Called after Pixel's blurWorkspaceDepthTargets. */
+    public void onPixelBlurTargets(Object controller) {
+        if (depthController != controller) {
+            depthController = controller;
+            mBlurTargets = null;
+        }
+        if (!active || restoring) return;
+        final Object launcher = launcherRef.get();
+        if (launcher == null) return;
+        final float radius = !iconBlurOn ? 0f : blurRadius(blur.getValue(), blurMax);
+        setBlur(view(launcher, fWorkspace), radius);
+        setBlur(view(launcher, fHotseat), radius);
+    }
+
+    private void restorePixelBlur() {
+        final Object c = depthController;
+        if (c == null) return;
+        try {
+            if (mBlurTargets == null) {
+                mBlurTargets = c.getClass().getMethod("blurWorkspaceDepthTargets");
+            }
+            restoring = true;
+            mBlurTargets.invoke(c);
+        } catch (Throwable t) {
+            xp.log(Log.WARN, TAG, "CONTENT Pixel workspace blur restore failed", t);
+        } finally {
+            restoring = false;
+        }
+    }
+
+    private static void setBlur(View v, float radius) {
+        if (v == null) return;
+        v.setRenderEffect(radius > 0.5f
+                ? android.graphics.RenderEffect.createBlurEffect(radius, radius, android.graphics.Shader.TileMode.CLAMP)
+                : null);
     }
 
     /** ColorOS WorkSpaceScrimView.setIconBlur: radius = max · p · factor, factor ramps 0.1→0.2→1 over p 0..0.02. */
@@ -320,9 +368,9 @@ public final class ContentEngine implements Choreographer.FrameCallback {
         v.setScaleY(sc);
         v.setTransitionAlpha(al);
         // ColorOS icon blur (WorkSpaceScrimView backdrop RenderEffect over the icons); here directly on the content.
-        v.setRenderEffect(blurRadius > 0.5f
-                ? android.graphics.RenderEffect.createBlurEffect(blurRadius, blurRadius, android.graphics.Shader.TileMode.CLAMP)
-                : null);
+        // When handing the views back (resetPivot) Pixel's own effect is re-applied by restorePixelBlur().
+        if (!resetPivot) setBlur(v, blurRadius);
+        else v.setRenderEffect(null);
     }
 
     private static View view(Object launcher, Field f) {

@@ -13,6 +13,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.LongState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
@@ -20,7 +24,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -42,25 +45,27 @@ fun ComparePreview(reference: AnimConfig, edited: AnimConfig, scene: Scene, modi
     val a = remember(reference, scene) { PreviewSim(reference, scene) }
     val b = remember(edited, scene) { PreviewSim(edited, scene) }
     val cycle = maxOf(a.durationMs, b.durationMs) + 700L
-    var t by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(a, b) {
+    val clock = remember { mutableLongStateOf(0L) }
+    LaunchedEffect(a, b, cycle) {
         val start = withFrameNanos { it }
         while (true) {
             val now = withFrameNanos { it }
-            t = ((now - start) / 1_000_000L) % cycle
+            clock.longValue = ((now - start) / 1_000_000L) % cycle
         }
     }
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Phone(a, t, "ColorOS", Modifier.weight(1f))
-        Phone(b, t, "Твой", Modifier.weight(1f))
+        Phone(a, clock, "ColorOS", Modifier.weight(1f))
+        Phone(b, clock, "Твой", Modifier.weight(1f))
     }
 }
 
 @Composable
-private fun Phone(sim: PreviewSim, tMs: Long, label: String, modifier: Modifier) {
-    val f = remember(sim) { PreviewFrame() }
-    // tMs is read here so the phone redraws every frame
-    sim.frame(tMs.coerceAtMost(sim.durationMs), f)
+private fun Phone(sim: PreviewSim, clock: LongState, label: String, modifier: Modifier) {
+    // A fresh frame object per clock tick, read inside the draw / layer lambdas: those phases re-run on every tick
+    // without recomposing (and without relying on lambda identity, which strong skipping memoizes).
+    val frame = remember(sim) {
+        derivedStateOf { PreviewFrame().also { sim.frame(clock.longValue.coerceAtMost(sim.durationMs), it) } }
+    }
     val accent = MaterialTheme.colorScheme.primary
     val windowColor = MaterialTheme.colorScheme.surfaceContainerHighest
     val bar = MaterialTheme.colorScheme.primaryContainer
@@ -75,7 +80,7 @@ private fun Phone(sim: PreviewSim, tMs: Long, label: String, modifier: Modifier)
             Canvas(
                 Modifier
                     .matchParentSize()
-                    .graphicsLayer { val z = 1f + 0.12f * f.zoom; scaleX = z; scaleY = z }
+                    .graphicsLayer { val z = 1f + 0.12f * frame.value.zoom; scaleX = z; scaleY = z }
             ) {
                 drawRect(
                     Brush.linearGradient(
@@ -89,9 +94,12 @@ private fun Phone(sim: PreviewSim, tMs: Long, label: String, modifier: Modifier)
                 Modifier
                     .matchParentSize()
                     .graphicsLayer {
+                        val f = frame.value
                         scaleX = f.contentScale; scaleY = f.contentScale; alpha = f.contentAlpha
+                        // blur as a layer effect: updated in the layer phase like scale / alpha
+                        val r = f.blur / 20f * density
+                        renderEffect = if (r > 0.5f) BlurEffect(r, r, TileMode.Decal) else null
                     }
-                    .blur((f.blur / 20f).dp)
             ) {
                 val s = size.width / PreviewSim.SCREEN_W
                 val cell = 336f * s
@@ -113,6 +121,7 @@ private fun Phone(sim: PreviewSim, tMs: Long, label: String, modifier: Modifier)
             }
             // floating icon + window
             Canvas(Modifier.matchParentSize()) {
+                val f = frame.value
                 val s = size.width / PreviewSim.SCREEN_W
                 val r = f.window
                 val tl = Offset(r.left * s, r.top * s)

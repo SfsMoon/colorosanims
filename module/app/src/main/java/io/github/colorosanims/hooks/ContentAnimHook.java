@@ -102,6 +102,20 @@ public final class ContentAnimHook {
         } catch (Throwable t) {
             xp.log(Log.WARN, TAG, "CONTENT wallpaper zoom hook unavailable", t);
         }
+        // Workspace RenderEffect: Pixel and the engine both write it; see ContentEngine.onPixelBlurTargets.
+        try {
+            final Class<?> depth = cl.loadClass("com.android.launcher3.statehandlers.LauncherDepthController");
+            xp.hook(Reflect.method(depth, "blurWorkspaceDepthTargets")).intercept(chain -> {
+                final Object r = chain.proceed();
+                engine.onPixelBlurTargets(chain.getThisObject());
+                return r;
+            });
+            for (Method m : depth.getDeclaredMethods()) {
+                if (m.getName().equals("onDepthAndBlurApplied")) xp.deoptimize(m);
+            }
+        } catch (Throwable t) {
+            xp.log(Log.WARN, TAG, "CONTENT workspace blur hook unavailable", t);
+        }
         // Not suppressed: Pixel's depth blur behind the launcher (the wallpaper blur Pixel Launcher Evolved users rely
         // on). ColorOS has none in app transitions, but the user keeps it.
         xp.log(Log.INFO, TAG, "Launcher content engine hooked");

@@ -64,7 +64,7 @@ class PreviewSim(private val cfg: AnimConfig, private val scene: Scene) {
             Scene.OPEN, Scene.PARALLEL_OPEN -> {
                 start = ICON; target = FULL
                 model = RectSpringModel(ICON, FULL, preset, trackFor(ICON), 0f, 1f)
-                contentFrom = 0f; contentTo = 1f
+                contentFrom = 1f; contentTo = 0f
             }
             Scene.SWIPE_HOME -> {
                 start = RELEASE; target = ICON
@@ -73,12 +73,12 @@ class PreviewSim(private val cfg: AnimConfig, private val scene: Scene) {
                 }
                 FlingVelocity.apply(PointF(0.6f, -6.5f), s.rect, ICON, SCREEN_H.toInt(), cfg.fling, s)
                 model = RectSpringModel(s, ICON, preset, 0f)
-                contentFrom = 1f; contentTo = 0f
+                contentFrom = 0f; contentTo = 1f
             }
             Scene.REMOTE_CLOSE -> {
                 start = FULL; target = ICON
                 model = RectSpringModel(FULL, ICON, preset, trackFor(ICON), 1f, 0f)
-                contentFrom = 1f; contentTo = 0f
+                contentFrom = 0f; contentTo = 1f
             }
             Scene.REVERSE -> {
                 // a close flying down to the icon turns back into the window, velocity kept
@@ -88,7 +88,7 @@ class PreviewSim(private val cfg: AnimConfig, private val scene: Scene) {
                     vY = 2600f; vWidth = -2400f; vCenterX = -900f
                 }
                 model = RectSpringModel(s, FULL, preset, 1f)
-                contentFrom = 0.4f; contentTo = 1f
+                contentFrom = 0.6f; contentTo = 0f
             }
             Scene.SWIPE_BREAK -> {
                 // an opening window caught by a swipe, chasing the finger
@@ -98,7 +98,7 @@ class PreviewSim(private val cfg: AnimConfig, private val scene: Scene) {
                     vY = -3000f; vWidth = 3200f
                 }
                 model = RectSpringModel(s, FINGER, preset, 1f)
-                contentFrom = 0.8f; contentTo = 1f
+                contentFrom = 0f; contentTo = 0f
             }
         }
     }

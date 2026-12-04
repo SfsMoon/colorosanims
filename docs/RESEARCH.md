@@ -932,3 +932,18 @@ AGP 9.1. Release builds use R8 with the whole module package kept (LSPosed loads
   `WindowAlpha`, `FlingVelocity` by time for the profile and for the edited config on one clock); window alpha mode +
   window range, icon alpha mode; 11 channel cards (stiffness log slider, damping, delay, rest threshold, reset);
   fling card on the swipe-home scene; reset scene.
+
+## v0.13.1 — workspace blur ownership, editor preview fixes
+
+0.13.0 log: editor → launcher config works live (`CONFIG changed: … speed 0.5` on every slider move).
+- **Drawer blur** — Pixel's `LauncherDepthController.blurWorkspaceDepthTargets` (after every depth/blur apply) writes
+  `View.setRenderEffect` on `mDepthBlurTargets` (workspace, hotseat…): a DECAL blur of `mCurrentBlur` when the stable
+  state `shouldBlurWorkspace` (all apps), else null. The content engine wrote the same property: during a transition
+  Pixel's null wiped the ColorOS icon blur (the "icon blur works half of the time" report), and when a transition
+  ended the engine's null wiped the all-apps blur (Pixel only rewrites it when its value changes). Now one owner at a
+  time: hook after `blurWorkspaceDepthTargets` re-applies the engine blur while a transition runs; when the engine
+  hands the views back it invokes `blurWorkspaceDepthTargets` itself so Pixel's own state is restored.
+- **Editor preview** — the phones never moved: Kotlin 2.x Compose strong skipping memoizes draw/layer lambdas that
+  capture the same (mutable) frame object, so the first frame stayed. The frame is now a `derivedStateOf` read inside
+  the draw/layer lambdas (draw-phase invalidation per tick), blur is a layer `renderEffect`. The content direction was
+  inverted (open must hide the icons, close show them).
