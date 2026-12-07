@@ -16,8 +16,8 @@ android {
         applicationId 'io.github.colorosanims'
         minSdk 34
         targetSdk 36
-        versionCode 46
-        versionName '0.13.1'
+        versionCode 47
+        versionName '0.13.2'
     }
 
     buildTypes {

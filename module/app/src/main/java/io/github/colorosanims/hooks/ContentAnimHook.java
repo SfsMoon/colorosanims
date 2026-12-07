@@ -102,6 +102,23 @@ public final class ContentAnimHook {
         } catch (Throwable t) {
             xp.log(Log.WARN, TAG, "CONTENT wallpaper zoom hook unavailable", t);
         }
+        // Pixel moving the launcher to all apps / overview owns the content from then on.
+        try {
+            final Class<?> sm = cl.loadClass("com.android.launcher3.statemanager.StateManager");
+            for (Method m : sm.getDeclaredMethods()) {
+                if (!m.getName().equals("onStateTransitionStart") || m.getParameterCount() != 1) continue;
+                xp.hook(m).intercept(chain -> {
+                    final Object state = chain.getArg(0);
+                    final String n = state == null ? "" : state.getClass().getSimpleName();
+                    if (n.contains("AllApps") || n.contains("Overview") || n.contains("QuickSwitch")) {
+                        engine.yieldToPixel("launcher state " + n);
+                    }
+                    return chain.proceed();
+                });
+            }
+        } catch (Throwable t) {
+            xp.log(Log.WARN, TAG, "CONTENT state hook unavailable", t);
+        }
         // Workspace RenderEffect: Pixel and the engine both write it; see ContentEngine.onPixelBlurTargets.
         try {
             final Class<?> depth = cl.loadClass("com.android.launcher3.statehandlers.LauncherDepthController");

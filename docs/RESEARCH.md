@@ -947,3 +947,22 @@ AGP 9.1. Release builds use R8 with the whole module package kept (LSPosed loads
   capture the same (mutable) frame object, so the first frame stayed. The frame is now a `derivedStateOf` read inside
   the draw/layer lambdas (draw-phase invalidation per tick), blur is a layer `renderEffect`. The content direction was
   inverted (open must hide the icons, close show them).
+
+## v0.13.2 — caught window hides its icon, Pixel's swipe region, content yields to all apps
+
+0.13.1 log:
+- **"Icon stays in place, does not fly and become the window"** — a swipe 24 ms after a launch (`open … T=732ms`,
+  `INTERRUPTED` at icon size, `SWIPE-BREAK … icon=0.96`): Pixel cancels the launch animator, its FloatingIconView
+  ends and shows the original workspace icon again, while the caught window (opaque, ColorOS `t0.x = 1`) flies from
+  icon size. ColorOS `SwipeBreakLaunchAnimRunner.handleIconSurface`: `hideIconSurfaceOnRecentsAnimationStart`, client
+  icon leash alpha 0, `OplusFloatingIconView.setFivHide(true)` — the original icon stays hidden until the window lands.
+  The break now hides the original icon view (`setTransitionAlpha(0)`, a channel Pixel does not use on icons) and
+  restores it when the break ends (on release home the close's FloatingIconView hides it itself). Window alpha in the
+  break confirmed: `buildBreakOpenAnimation$3` sets `surfaceParams.b = f4` (alpha channel) with `t0.x = 1` → opaque.
+- **All apps again** — `PortraitStatesTouchController` → `AllApps` from a gesture-bar swipe while a close flew:
+  `navigation_bar_gesture_height` is narrower than Pixel's swipe-up region. The proxy now asks Pixel itself:
+  `AbsSwipeUpHandler.mRotationTouchHelper.isInSwipeUpTouchRegion(ev)`.
+- **Drawer blur** — when all apps opens while the content engine still animates (e.g. right after a close), the
+  engine kept owning the workspace RenderEffect. `StateManager.onStateTransitionStart(AllApps / Overview /
+  QuickSwitch)` now makes the engine hand everything back at once (`yieldToPixel`: views reset, Pixel's
+  `blurWorkspaceDepthTargets` re-applied, wallpaper zoom released).

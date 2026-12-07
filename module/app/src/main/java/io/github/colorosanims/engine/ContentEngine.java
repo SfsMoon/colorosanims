@@ -124,6 +124,22 @@ public final class ContentEngine implements Choreographer.FrameCallback {
         retarget(1f, 1f, scene, why);
     }
 
+    /**
+     * Pixel takes the launcher content into another state (all apps, overview) while a transition still animates it:
+     * hand everything back at once — views, the workspace blur (Pixel re-applies its own) and the wallpaper zoom.
+     */
+    public void yieldToPixel(String why) {
+        if (!active && !zoomOwned) return;
+        stopLoop();
+        scale.start(1f, 1f, 0f, 0);
+        alpha.start(1f, 1f, 0f, 0);
+        blur.start(0f, 0f, 0f, 0);
+        zoomOwned = false; // Pixel's depth controller drives the wallpaper zoom from here
+        apply(true);
+        active = false;
+        log("yield to Pixel (" + why + ")");
+    }
+
     /** The app now covers the screen: put the content back to normal, invisibly. */
     public void settleBehindApp(String why) {
         if (!active) return;

@@ -211,6 +211,10 @@ public final class SwipeBreakHook {
         final Break b = new Break(handler, tvs, params, pkg);
         breaks.add(b);
         b.animator.startFollow(from, from.rect, b.scene);
+        // ColorOS SwipeBreakLaunchAnimRunner.handleIconSurface: the icon surface / floating icon of the caught launch is
+        // hidden (setFivHide) and the original icon stays hidden while the gesture holds the window. Pixel's cancelled
+        // launch shows the original icon again at once, so it is hidden here until the window lands.
+        b.hideOriginalIcon(from.rect);
         xp.log(Log.INFO, TAG, "ENGINE SWIPE-BREAK " + pkg + ": gesture catches the window at " + from);
     }
 
@@ -232,6 +236,19 @@ public final class SwipeBreakHook {
         final SpringPreset scene = AnimConfig.get().scene(AnimConfig.Scene.SWIPE_BREAK);
         boolean settlePending;
         private boolean done;
+        private android.view.View hiddenIcon;
+
+        void hideOriginalIcon(RectF near) {
+            hiddenIcon = IconViews.find(pkg, near);
+            if (hiddenIcon != null) hiddenIcon.setTransitionAlpha(0f);
+        }
+
+        private void restoreOriginalIcon() {
+            if (hiddenIcon != null) {
+                hiddenIcon.setTransitionAlpha(1f);
+                hiddenIcon = null;
+            }
+        }
 
         Break(Object handler, Object tvs, Object params, String pkg) {
             this.handler = handler;
@@ -324,6 +341,8 @@ public final class SwipeBreakHook {
             if (done) return;
             done = true;
             breaks.remove(this);
+            // Released home: the close's floating icon hides the original itself from here on.
+            restoreOriginalIcon();
             main.removeCallbacks(settleTimeout);
             animator.stop();
             final ContentEngine content = ContentEngine.get();

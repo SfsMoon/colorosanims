@@ -553,8 +553,26 @@ public final class RectFSpringAnimHook {
 
     private int gestureBarHeight = -1;
 
-    /** The touch starts in the gesture navigation bar (the system swipe-up region). */
+    private Field fRotationTouchHelper;
+    private Method mInSwipeUpRegion;
+
+    /** The touch starts in the gesture navigation bar: Pixel's own swipe-up region (RotationTouchHelper). */
     private boolean inGestureBar(MotionEvent ev, Object proxy) {
+        final Driver fd = anyFlyingHome();
+        if (fd != null && fd.handler != null) {
+            try {
+                if (fRotationTouchHelper == null) {
+                    fRotationTouchHelper = Reflect.field(fd.handler.getClass(), "mRotationTouchHelper");
+                }
+                final Object rth = fRotationTouchHelper.get(fd.handler);
+                if (mInSwipeUpRegion == null) {
+                    mInSwipeUpRegion = Reflect.method(rth.getClass(), "isInSwipeUpTouchRegion", MotionEvent.class);
+                }
+                return (Boolean) mInSwipeUpRegion.invoke(rth, ev);
+            } catch (Throwable t) {
+                xp.log(Log.WARN, TAG, "swipe-up region check failed, using the bar height", t);
+            }
+        }
         if (gestureBarHeight < 0) {
             final Resources res = Resources.getSystem();
             final int id = res.getIdentifier("navigation_bar_gesture_height", "dimen", "android");
@@ -985,35 +1003,15 @@ public final class RectFSpringAnimHook {
          */
         void findOriginalIcon() {
             iconBounds.set(targetRef);
-            final io.github.colorosanims.engine.ContentEngine ce = io.github.colorosanims.engine.ContentEngine.get();
-            if (ce == null || pkg == null) return;
-            View best = null;
-            float bestDist = Float.MAX_VALUE;
-            final int[] loc = new int[2];
-            final java.util.ArrayDeque<View> stack = new java.util.ArrayDeque<>();
-            for (View root : ce.contentRoots()) if (root != null) stack.push(root);
-            while (!stack.isEmpty()) {
-                final View v = stack.pop();
-                if (v instanceof android.view.ViewGroup) {
-                    final android.view.ViewGroup g = (android.view.ViewGroup) v;
-                    for (int i = 0; i < g.getChildCount(); i++) stack.push(g.getChildAt(i));
-                    continue;
-                }
-                if (v.getTag() == null || !pkg.equals(IconClickHook.targetPackage(v.getTag()))) continue;
-                v.getLocationOnScreen(loc);
-                final float cx = loc[0] + v.getWidth() * v.getScaleX() / 2f, cy = loc[1] + v.getHeight() * v.getScaleY() / 2f;
-                final float dist = (float) Math.hypot(cx - targetRef.centerX(), cy - targetRef.centerY());
-                if (dist < bestDist) {
-                    bestDist = dist;
-                    best = v;
+            final View best = IconViews.find(pkg, targetRef);
+            if (best != null) {
+                final RectF b = new RectF();
+                IconViews.bounds(best, b);
+                if (Math.hypot(b.centerX() - targetRef.centerX(), b.centerY() - targetRef.centerY())
+                        < Math.max(targetRef.width(), targetRef.height())) {
+                    iconBounds.set(b);
                 }
             }
-            if (best != null && bestDist < Math.max(targetRef.width(), targetRef.height())) {
-                best.getLocationOnScreen(loc);
-                iconBounds.set(loc[0], loc[1], loc[0] + best.getWidth() * best.getScaleX(), loc[1] + best.getHeight() * best.getScaleY());
-            }
-            xp.log(Log.INFO, TAG, "ENGINE original icon of " + pkg + ": " + iconBounds.toShortString()
-                    + (best != null ? " (" + best.getClass().getSimpleName() + ")" : " (target rect)"));
         }
 
         private void unregisterInputConsumer() {
