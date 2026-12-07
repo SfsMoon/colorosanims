@@ -35,8 +35,10 @@ public final class Defaults {
         return build(COLOROS_GENTLE, 1);
     }
 
+    /** Built-in preset of that name (ColorOS levels or {@link Presets}), else ColorOS level 0. */
     public static AnimConfig byProfile(String profile) {
-        return COLOROS_GENTLE.equals(profile) ? colorOsGentle() : colorOs();
+        final AnimConfig p = Presets.byName(profile);
+        return p != null ? p : colorOs();
     }
 
     private static AnimConfig build(String name, int level) {

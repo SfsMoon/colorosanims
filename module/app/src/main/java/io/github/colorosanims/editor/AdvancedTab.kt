@@ -72,7 +72,7 @@ private val Channel.hint: String?
 @Composable
 fun AdvancedTab(cfg: AnimConfig, update: (AnimConfig) -> Unit) {
     var scene by rememberSaveable { mutableStateOf(Scene.OPEN) }
-    val def = Defaults.byProfile(cfg.profile)
+    val def = PresetRepository.reference(cfg.profile)
     val preset = cfg.baseScene(scene)
     val defPreset = def.baseScene(scene)
     fun setPreset(p: SpringPreset) = update(cfg.withScene(scene, p))
@@ -90,8 +90,8 @@ fun AdvancedTab(cfg: AnimConfig, update: (AnimConfig) -> Unit) {
             }
         }
         item {
-            SectionCard("Превью", "Слева профиль ${cfg.profile} как есть, справа с твоими настройками") {
-                ComparePreview(def, cfg, scene, Modifier.padding(top = 8.dp))
+            SectionCard("Превью", "Слева пресет «${presetTitle(cfg.profile)}» как сохранён, справа с твоими правками") {
+                ComparePreview(def, cfg, scene, Modifier.padding(top = 8.dp), presetTitle(cfg.profile))
             }
         }
         item {

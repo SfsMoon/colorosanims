@@ -43,6 +43,7 @@ object ConfigRepository {
         if (started) return
         started = true
         local = context.getSharedPreferences("editor", Context.MODE_PRIVATE)
+        PresetRepository.init(context)
         local.getString(KEY, null)?.let { parse(it)?.let { c -> config = c } }
         XposedServiceHelper.registerListener(object : XposedServiceHelper.OnServiceListener {
             override fun onServiceBind(s: XposedService) {
@@ -100,11 +101,25 @@ object ConfigRepository {
     /** JSON of the current config for sharing. */
     fun export(): String = config.toJson().toString(2)
 
-    /** @return false if the text is not a config */
-    fun import(json: String): Boolean {
-        val c = parse(json) ?: return false
-        update(c)
-        return true
+    /** Applies a shared config and keeps it as a user preset. @return the preset name, or null if not a config */
+    fun import(json: String): String? {
+        val c = parse(json) ?: return null
+        val saved = PresetRepository.save(PresetRepository.uniqueName(c.profile), c)
+        update(saved)
+        return saved.profile
+    }
+
+    /** Switches to a preset; behaviour switches stay as they are (they are not part of the look). */
+    fun apply(name: String) {
+        val p = PresetRepository.reference(name)
+        update(if (PresetRepository.isUser(name)) p else p.withBehavior(mergeBehavior(p, config)))
+    }
+
+    private fun mergeBehavior(preset: AnimConfig, current: AnimConfig): AnimConfig.Behavior {
+        val b = current.behavior
+        // the icon blur is part of a preset's look (Pixel-like has none); the other switches are the user's choice
+        return AnimConfig.Behavior(b.reverseOnTap, b.swipeBreak, b.parallelLaunch, b.quickSwitchDisabled,
+            b.contentAnim, preset.behavior.iconBlur, b.wallpaperZoom)
     }
 
     private fun parse(json: String): AnimConfig? = try {

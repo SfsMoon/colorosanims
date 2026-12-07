@@ -22,24 +22,13 @@ import io.github.colorosanims.config.Defaults
 @Composable
 fun SimpleTab(cfg: AnimConfig, update: (AnimConfig) -> Unit) {
     val ctx = LocalContext.current
-    val def = Defaults.byProfile(cfg.profile)
+    val def = PresetRepository.reference(cfg.profile)
     LazyColumn(
         Modifier.fillMaxWidth(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
-            SectionCard("Профиль", "Базовые пружины. Смена профиля сбрасывает расширенные настройки.") {
-                Segmented(
-                    listOf(Defaults.COLOROS to "ColorOS", Defaults.COLOROS_GENTLE to "ColorOS плавный"),
-                    if (cfg.profile == Defaults.COLOROS_GENTLE) Defaults.COLOROS_GENTLE else Defaults.COLOROS
-                ) { p ->
-                    if (p != cfg.profile) {
-                        update(Defaults.byProfile(p).withTuning(cfg.tuning).withBehavior(cfg.behavior))
-                    }
-                }
-            }
-        }
+        item { PresetCard(cfg) }
         item {
             SectionCard("Движение", "Действует поверх всех сцен") {
                 SliderRow("Скорость", cfg.tuning.speed, 0.5f..2f, { "×" + fmt(it) }, {
@@ -97,28 +86,5 @@ fun SimpleTab(cfg: AnimConfig, update: (AnimConfig) -> Unit) {
                 }
             }
         }
-        item {
-            SectionCard("Пресет", "Поделиться настройками или загрузить чужие (JSON через буфер обмена)") {
-                Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton({ copy(ctx, ConfigRepository.export()) }, Modifier.weight(1f)) { Text("Экспорт") }
-                    FilledTonalButton({ paste(ctx) }, Modifier.weight(1f)) { Text("Импорт") }
-                }
-                OutlinedButton({ update(Defaults.byProfile(cfg.profile)) }, Modifier.fillMaxWidth()) {
-                    Text("Сбросить всё к профилю")
-                }
-            }
-        }
     }
-}
-
-private fun copy(ctx: Context, text: String) {
-    ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("ColorOSAnims", text))
-    Toast.makeText(ctx, "Конфиг скопирован", Toast.LENGTH_SHORT).show()
-}
-
-private fun paste(ctx: Context) {
-    val clip = ctx.getSystemService(ClipboardManager::class.java).primaryClip
-    val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()
-    val ok = text != null && ConfigRepository.import(text)
-    Toast.makeText(ctx, if (ok) "Конфиг загружен" else "В буфере нет конфига", Toast.LENGTH_SHORT).show()
 }

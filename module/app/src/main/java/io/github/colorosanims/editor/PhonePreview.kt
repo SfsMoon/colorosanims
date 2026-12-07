@@ -41,7 +41,8 @@ import io.github.colorosanims.config.AnimConfig.Scene
  * short pause so the end of the motion (bounce, settle) stays visible.
  */
 @Composable
-fun ComparePreview(reference: AnimConfig, edited: AnimConfig, scene: Scene, modifier: Modifier = Modifier) {
+fun ComparePreview(reference: AnimConfig, edited: AnimConfig, scene: Scene, modifier: Modifier = Modifier,
+                   referenceLabel: String = "ColorOS") {
     val a = remember(reference, scene) { PreviewSim(reference, scene) }
     val b = remember(edited, scene) { PreviewSim(edited, scene) }
     val cycle = maxOf(a.durationMs, b.durationMs) + 700L
@@ -54,7 +55,7 @@ fun ComparePreview(reference: AnimConfig, edited: AnimConfig, scene: Scene, modi
         }
     }
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Phone(a, clock, "ColorOS", Modifier.weight(1f))
+        Phone(a, clock, referenceLabel, Modifier.weight(1f))
         Phone(b, clock, "Твой", Modifier.weight(1f))
     }
 }

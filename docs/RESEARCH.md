@@ -982,3 +982,18 @@ First screen recording (60 s, 1344×2992), cut into frame sheets and matched to 
   the launcher's `PortraitStatesTouchController` by another route than the recents input proxy (parallel launch). The
   down time of every gesture-bar touch started during a fly-home (Pixel's swipe-up region) is remembered and
   `AbstractStateChangeTouchController` / `PortraitStatesTouchController.onControllerInterceptTouchEvent` refuse it.
+
+## v0.14.0 — presets
+
+`config.Presets`: the two ColorOS speed levels plus six variations built on the same engine (scenes, channels,
+nf8.a / ko4.f alpha logic) with different springs — Упругий (under-damped window/corners/icons), Резкий (ColorOS
+shapes at 1.5×: stiffness × 2.25, delays ÷ 1.5), Шёлк (stiffness × 0.55, critically damped, longer alpha windows,
+see-through icon, stronger blur), Желе (width/aspect ζ 0.42), Глубина (content 0.82 scale, 170 px blur, softer content
+spring), Почти Pixel (ζ = 1 position channels, early cross-fade, see-through icon, no icon blur). The preset name is the
+config `profile`; `Defaults.byProfile` resolves built-ins (the hook's JSON base). Unit tests: every preset resolves,
+round-trips through JSON with its own base, differs from ColorOS.
+
+Editor: the simple tab starts with a preset dropdown (built-in with descriptions + the user's own presets stored in the
+editor app), "modified" chip, save-as (name dialog), reset to the selected preset, delete, JSON export / import (an
+import becomes a user preset). The advanced tab's reference (reset, left preview phone) is the selected preset. A
+built-in preset keeps the user's behaviour switches except the icon blur (part of a preset's look).
