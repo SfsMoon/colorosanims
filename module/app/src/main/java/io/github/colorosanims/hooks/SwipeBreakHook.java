@@ -99,6 +99,22 @@ public final class SwipeBreakHook {
             return r;
         });
 
+        // The caught window is the running task: the recents strip is centered on it (no scroll offset). After fast
+        // gestures RecentsView may sit a page away and TaskViewSimulator would carry that scroll into the window
+        // (the window flew in from the side).
+        final Method tvsApply2 = Reflect.methodByArity(tvs, "apply", 2);
+        final Field fScroll = Reflect.field(tvs, "recentsViewScroll");
+        final Field fScrollValue = Reflect.field(fScroll.getType(), "value");
+        xp.hook(tvsApply2).intercept(chain -> {
+            if (forTvs(chain.getThisObject()) != null) {
+                try {
+                    fScrollValue.setFloat(fScroll.get(chain.getThisObject()), 0f);
+                } catch (Throwable ignored) {
+                }
+            }
+            return chain.proceed();
+        });
+
         // ColorOS applyScrollAndTransform: TaskViewSimulator rect = spring target, window = spring rect.
         Method build = null;
         for (Method m : tvs.getDeclaredMethods()) {
@@ -215,6 +231,13 @@ public final class SwipeBreakHook {
         // hidden (setFivHide) and the original icon stays hidden while the gesture holds the window. Pixel's cancelled
         // launch shows the original icon again at once, so it is hidden here until the window lands.
         b.hideOriginalIcon(from.rect);
+        // Draw the caught rect right away: until the gesture's first frame the leash shows where the cancelled launch
+        // left it (Shell puts it at its end state, full screen — a one-frame flash).
+        try {
+            mTvsApply.invoke(tvs, params);
+        } catch (Throwable t) {
+            xp.log(Log.WARN, TAG, "swipe break first frame failed", t);
+        }
         xp.log(Log.INFO, TAG, "ENGINE SWIPE-BREAK " + pkg + ": gesture catches the window at " + from);
     }
 

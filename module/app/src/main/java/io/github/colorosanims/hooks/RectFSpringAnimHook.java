@@ -291,6 +291,9 @@ public final class RectFSpringAnimHook {
                 if (a == MotionEvent.ACTION_DOWN) {
                     hideFromTis = false;
                     clearHeld();
+                    // Remember gesture-bar touches made while a window flies: the launcher's own state controllers must
+                    // never see them (they would open all apps), whichever way the touch reaches the launcher.
+                    gestureBarDownTime = anyFlyingHome() != null && inGestureBar(ev, null) ? ev.getDownTime() : -1L;
                     final Driver d = flyingHomeOverIcon(ev.getRawX(), ev.getRawY());
                     if (d != null) {
                         hideFromTis = true;
@@ -337,6 +340,25 @@ public final class RectFSpringAnimHook {
             });
         } catch (Throwable t) {
             xp.log(Log.WARN, TAG, "TouchInteractionHandler hook unavailable", t);
+        }
+
+        // ColorOS: the launcher never handles a gesture-bar swipe as a workspace swipe. Pixel's state touch controllers
+        // (PortraitStatesTouchController → ALL_APPS) get it when it reaches the launcher during a fly-home.
+        try {
+            final io.github.libxposed.api.XposedInterface.Hooker block = chain -> {
+                final Object e = chain.getArg(0);
+                if (e instanceof MotionEvent && gestureBarDownTime >= 0
+                        && ((MotionEvent) e).getDownTime() == gestureBarDownTime) {
+                    return false;
+                }
+                return chain.proceed();
+            };
+            for (String c : new String[]{"com.android.launcher3.touch.AbstractStateChangeTouchController",
+                    "com.android.launcher3.uioverrides.touchcontrollers.PortraitStatesTouchController"}) {
+                xp.hook(Reflect.method(cl.loadClass(c), "onControllerInterceptTouchEvent", MotionEvent.class)).intercept(block);
+            }
+        } catch (Throwable t) {
+            xp.log(Log.WARN, TAG, "state touch controller guard unavailable", t);
         }
 
         // A new swipe during a reverse: Pixel switches input consumers and (with LAST_TASK) cancels the old
@@ -552,6 +574,9 @@ public final class RectFSpringAnimHook {
     }
 
     private int gestureBarHeight = -1;
+    /** Down time of a gesture-bar touch started while a window flew home, else -1. */
+    private volatile long gestureBarDownTime = -1L;
+
 
     private Field fRotationTouchHelper;
     private Method mInSwipeUpRegion;

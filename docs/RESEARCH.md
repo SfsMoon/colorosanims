@@ -966,3 +966,19 @@ AGP 9.1. Release builds use R8 with the whole module package kept (LSPosed loads
   engine kept owning the workspace RenderEffect. `StateManager.onStateTransitionStart(AllApps / Overview /
   QuickSwitch)` now makes the engine hand everything back at once (`yieldToPixel`: views reset, Pixel's
   `blurWorkspaceDepthTargets` re-applied, wallpaper zoom released).
+
+## v0.13.3 — from the 0.13.2 screen recording
+
+First screen recording (60 s, 1344×2992), cut into frame sheets and matched to the log (video t + 49.43 s = log time):
+- **"App opens instantly"** — Messages launch: icon grows and flies (.167–.200 s), then **one frame of the window at
+  full screen**, then the caught window small again. Shell finished the cancelled launch (`INTERRUPTED` 26.412) at
+  its end state (full screen) and the swipe break drew its first frame only after `onRecentsAnimationStart`
+  (26.436+). The break now applies its rect immediately when it starts.
+- **"Window flies in from the side"** — during fast reverse/swipe chains the caught window slid a page to the right
+  with a neighbour card visible: TaskViewSimulator adds `recentsViewScroll` (RecentsView a page away from the running
+  task after the quick gestures). While a break holds a TVS, its scroll is zeroed before `apply` computes the matrix
+  (the caught window is the running task, the strip is centred on it).
+- **All apps still opening** — `yield to Pixel (AllAppsState)` logged *before* the gesture-bar replay: the swipe reached
+  the launcher's `PortraitStatesTouchController` by another route than the recents input proxy (parallel launch). The
+  down time of every gesture-bar touch started during a fly-home (Pixel's swipe-up region) is remembered and
+  `AbstractStateChangeTouchController` / `PortraitStatesTouchController.onControllerInterceptTouchEvent` refuse it.
